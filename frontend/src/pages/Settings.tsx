@@ -21,6 +21,13 @@ const initialProfile: Profile = {
   portfolio: null,
   linkedin: null,
   github: null,
+  upwork: null,
+  fiverr: null,
+  freelancer: null,
+  twitter: null,
+  website: null,
+  education: null,
+  certifications: null,
 };
 
 export default function Settings() {
@@ -169,9 +176,10 @@ export default function Settings() {
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">My profile</h2>
+            <h2 className="text-sm font-semibold text-slate-900">My profile &amp; CV</h2>
             <p className="text-sm text-slate-500">
-              Used to score lead fit (higher = better match) and to personalise outreach drafts.
+              Your skills, links and background — shown on your dashboard CV and used to score
+              lead fit / personalise outreach.
             </p>
           </div>
           <Button size="sm" loading={savingProfile} onClick={saveProfile}>
@@ -219,10 +227,40 @@ export default function Settings() {
             <label className={label} htmlFor="p-github">GitHub</label>
             <input id="p-github" className={input} value={profile.github ?? ""} onChange={(e) => setProfileField("github", e.target.value || null)} placeholder="github.com/…" />
           </div>
+          <div>
+            <label className={label} htmlFor="p-upwork">Upwork</label>
+            <input id="p-upwork" className={input} value={profile.upwork ?? ""} onChange={(e) => setProfileField("upwork", e.target.value || null)} placeholder="upwork.com/freelancers/…" />
+          </div>
+          <div>
+            <label className={label} htmlFor="p-fiverr">Fiverr</label>
+            <input id="p-fiverr" className={input} value={profile.fiverr ?? ""} onChange={(e) => setProfileField("fiverr", e.target.value || null)} placeholder="fiverr.com/…" />
+          </div>
+          <div>
+            <label className={label} htmlFor="p-freelancer">Freelancer.com</label>
+            <input id="p-freelancer" className={input} value={profile.freelancer ?? ""} onChange={(e) => setProfileField("freelancer", e.target.value || null)} placeholder="freelancer.com/u/…" />
+          </div>
+          <div>
+            <label className={label} htmlFor="p-twitter">X / Twitter</label>
+            <input id="p-twitter" className={input} value={profile.twitter ?? ""} onChange={(e) => setProfileField("twitter", e.target.value || null)} placeholder="x.com/…" />
+          </div>
+          <div>
+            <label className={label} htmlFor="p-website">Website</label>
+            <input id="p-website" className={input} value={profile.website ?? ""} onChange={(e) => setProfileField("website", e.target.value || null)} placeholder="https://…" />
+          </div>
         </div>
         <div className="mt-4">
           <label className={label} htmlFor="p-skills">Skills (comma-separated — drives fit scoring)</label>
           <input id="p-skills" className={input} value={profile.skills.join(", ")} onChange={(e) => setProfileField("skills", e.target.value.split(",").map((s) => s.trim()).filter(Boolean))} placeholder="react, rust, python, solidity" />
+        </div>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className={label} htmlFor="p-education">Education</label>
+            <input id="p-education" className={input} value={profile.education ?? ""} onChange={(e) => setProfileField("education", e.target.value || null)} placeholder="B.Tech Computer Science" />
+          </div>
+          <div>
+            <label className={label} htmlFor="p-certifications">Certifications</label>
+            <input id="p-certifications" className={input} value={profile.certifications ?? ""} onChange={(e) => setProfileField("certifications", e.target.value || null)} placeholder="AWS, Google Cloud, …" />
+          </div>
         </div>
         <div className="mt-4">
           <label className={label} htmlFor="p-bio">Short bio / pitch</label>

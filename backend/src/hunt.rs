@@ -2,9 +2,8 @@ use crate::db::Db;
 use crate::models::{Lead, NewLead};
 use serde::{Deserialize, Serialize};
 
-// ---------------------------------------------------------------------------
+// 
 // User profile (used for scoring + outreach personalisation)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {
@@ -20,6 +19,13 @@ pub struct Profile {
     pub portfolio: Option<String>,
     pub linkedin: Option<String>,
     pub github: Option<String>,
+    pub upwork: Option<String>,
+    pub fiverr: Option<String>,
+    pub freelancer: Option<String>,
+    pub twitter: Option<String>,
+    pub website: Option<String>,
+    pub education: Option<String>,
+    pub certifications: Option<String>,
 }
 
 impl Profile {
@@ -43,6 +49,13 @@ impl Profile {
             portfolio: db.get_setting("profile.portfolio"),
             linkedin: db.get_setting("profile.linkedin"),
             github: db.get_setting("profile.github"),
+            upwork: db.get_setting("profile.upwork"),
+            fiverr: db.get_setting("profile.fiverr"),
+            freelancer: db.get_setting("profile.freelancer"),
+            twitter: db.get_setting("profile.twitter"),
+            website: db.get_setting("profile.website"),
+            education: db.get_setting("profile.education"),
+            certifications: db.get_setting("profile.certifications"),
         }
     }
 
@@ -59,16 +72,21 @@ impl Profile {
         db.set_setting("profile.portfolio", self.portfolio.as_deref().unwrap_or(""))?;
         db.set_setting("profile.linkedin", self.linkedin.as_deref().unwrap_or(""))?;
         db.set_setting("profile.github", self.github.as_deref().unwrap_or(""))?;
+        db.set_setting("profile.upwork", self.upwork.as_deref().unwrap_or(""))?;
+        db.set_setting("profile.fiverr", self.fiverr.as_deref().unwrap_or(""))?;
+        db.set_setting("profile.freelancer", self.freelancer.as_deref().unwrap_or(""))?;
+        db.set_setting("profile.twitter", self.twitter.as_deref().unwrap_or(""))?;
+        db.set_setting("profile.website", self.website.as_deref().unwrap_or(""))?;
+        db.set_setting("profile.education", self.education.as_deref().unwrap_or(""))?;
+        db.set_setting("profile.certifications", self.certifications.as_deref().unwrap_or(""))?;
         Ok(())
     }
 }
 
-// ---------------------------------------------------------------------------
 // Scoring
-// ---------------------------------------------------------------------------
 
-/// Score a lead against the user profile (skills overlap + signals).
-/// Returns a score between 0 and 100. Pure function so it is unit-testable.
+/// Score a lead against the user profile (skills overlap + signals), 0–100.
+/// Kept pure so it's easy to unit test.
 pub fn score_lead_against_profile(score: i64, lead: &Lead, profile: &Profile) -> i64 {
     let mut s = score;
 
@@ -140,9 +158,7 @@ fn posted_recently(date: &str) -> bool {
     false
 }
 
-// ---------------------------------------------------------------------------
 // Outreach generation
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutreachDraft {
@@ -151,8 +167,8 @@ pub struct OutreachDraft {
     pub body: String,
 }
 
-/// Generate a personalised outreach draft for a lead. Pure, template-based so it
-/// works offline (no LLM key needed), but reads the user's profile fields.
+/// Generate a personalised outreach draft for a lead. Template-based so it runs
+/// offline (no LLM key needed) but still pulls from the user's profile.
 pub fn generate_outreach(lead: &Lead, profile: &Profile) -> Vec<OutreachDraft> {
     let name = profile.name.as_deref().unwrap_or("").to_string();
     let title = profile.title.as_deref().unwrap_or("freelance developer").to_string();
@@ -226,9 +242,7 @@ fn rate_hint(rate: &str) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
 // LinkedIn OAuth handling
-// ---------------------------------------------------------------------------
 
 /// Returns the LinkedIn OAuth "Log in with LinkedIn" authorization URL.
 /// The user completes this in their browser; LinkedIn redirects back with a
@@ -341,9 +355,7 @@ pub async fn connect_linkedin(
     Ok(body)
 }
 
-// ---------------------------------------------------------------------------
 // Manual lead helpers
-// ---------------------------------------------------------------------------
 
 /// Build a lead from a hand-pasted job/gig URL. Because job sites block scraping
 /// of logged-out pages, we cannot fetch reliable details, so we store the URL
@@ -419,6 +431,13 @@ mod tests {
             portfolio: Some("example.com".into()),
             linkedin: Some("linkedin.com/in/aarav".into()),
             github: Some("github.com/aarav".into()),
+            upwork: Some("upwork.com/freelancers/aarav".into()),
+            fiverr: Some("fiverr.com/aarav".into()),
+            freelancer: Some("freelancer.com/u/aarav".into()),
+            twitter: Some("x.com/aarav".into()),
+            website: Some("aarav.dev".into()),
+            education: Some("B.Tech Computer Science".into()),
+            certifications: Some("AWS Solutions Architect".into()),
         }
     }
 
@@ -521,5 +540,7 @@ mod tests {
         assert_eq!(loaded.name.as_deref(), Some("Aarav"));
         assert_eq!(loaded.skills, vec!["React", "Rust", "Python"]);
         assert_eq!(loaded.rate.as_deref(), Some("$50/hr"));
+        assert_eq!(loaded.fiverr.as_deref(), Some("fiverr.com/aarav"));
+        assert_eq!(loaded.education.as_deref(), Some("B.Tech Computer Science"));
     }
 }

@@ -527,7 +527,7 @@ async fn update_contract_status(
     }))
 }
 
-// ---------- Applications (job-application pipeline) ----------
+// Applications (job-application pipeline)
 
 async fn list_applications(Extension(db): Extension<Db>) -> Result<Json<Vec<Application>>, (axum::http::StatusCode, String)> {
     db.list_applications().map(Json).map_err(rusqlite_err)
@@ -580,7 +580,7 @@ async fn delete_application(
     }))
 }
 
-// ---------- Profile ----------
+// Profile
 
 async fn get_profile(Extension(db): Extension<Db>) -> Json<hunt::Profile> {
     Json(hunt::Profile::from_db(&db))
@@ -600,7 +600,7 @@ async fn put_profile(
     }))
 }
 
-// ---------- LinkedIn OAuth ----------
+// LinkedIn OAuth
 
 #[derive(Deserialize)]
 pub struct LinkedinUrlQuery {

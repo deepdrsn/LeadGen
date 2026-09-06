@@ -17,10 +17,10 @@ vi.mock("../api", () => ({
   },
 }));
 
-function renderLogin() {
+function renderLogin(onSuccess?: (username: string) => void) {
   return render(
     <ToastProvider>
-      <Login />
+      <Login onSuccess={onSuccess} />
     </ToastProvider>,
   );
 }
@@ -109,18 +109,20 @@ describe("Login form validation", () => {
 
   it("submits valid login credentials and stores the token", async () => {
     const user = userEvent.setup();
-    renderLogin();
+    const onSuccess = vi.fn();
+    renderLogin(onSuccess);
     await user.type(getUsername(), "alice");
     await user.type(getPassword(), "secret123");
     await user.click(screen.getByRole("button", { name: /log in/i }));
     expect(api.login).toHaveBeenCalledWith("alice", "secret123");
     expect(auth.setToken).toHaveBeenCalledWith("t");
-    expect(window.location.reload).toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledWith("alice");
   });
 
   it("submits valid new-account credentials on register", async () => {
     const user = userEvent.setup();
-    renderLogin();
+    const onSuccess = vi.fn();
+    renderLogin(onSuccess);
     await user.click(screen.getByRole("button", { name: /create an account/i }));
     await user.type(getUsername(), "alice");
     await user.type(getPassword(), "secret123");
@@ -128,5 +130,6 @@ describe("Login form validation", () => {
     await user.click(screen.getByRole("button", { name: /create account/i }));
     expect(api.register).toHaveBeenCalledWith("alice", "secret123");
     expect(auth.setToken).toHaveBeenCalledWith("t");
+    expect(onSuccess).toHaveBeenCalledWith("alice");
   });
 });

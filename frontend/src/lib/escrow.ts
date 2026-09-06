@@ -44,10 +44,8 @@ async function sendWait(tx: Promise<unknown>): Promise<string | null> {
   return receipt?.hash ?? null;
 }
 
-/**
- * Deploys contracts/FreelanceEscrow.sol as the client (sender), depositing
- * amountWei in the same transaction. Returns the deployed address + tx hash.
- */
+// Deploy the contract as the client (sender), funding it with amountWei in
+// the same transaction. Returns the deployed address + tx hash.
 export async function deployFreelanceEscrow(
   signer: ethers.Signer,
   freelancer: string,

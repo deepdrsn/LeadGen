@@ -123,6 +123,36 @@ Turned LeadGen into a full job-hunt pipeline in one dashboard:
 - `cargo test`: **27/27** (Indeed parse/detection, hunt scoring/profile/outreach/LinkedIn URL, applications).
 - `npm run build` (typecheck + vite): green. `npx vitest run`: **19/19**.
 
+## Audit (2026-09-04): Does scraping actually generate leads?
+
+### Code review findings
+
+**Working sources (legal public APIs/RSS — will produce real leads):**
+- **Indeed** — RSS feed `indeed.com/rss?q=<kw>&l=<loc>`. No auth. Parses `<item>` elements via the `rss` crate, extracts title/link/description/company/location. Unit-tested with real fixtures.
+- **Remotive** — Public JSON API `remotive.com/api/remote-jobs?search=<kw>`. No auth. Returns `{ jobs: [...] }` with url, title, company, salary, tags. Clean serde parse.
+- **RemoteOK** — Public JSON API `remoteok.com/api` (whole feed, cached 5 min, filtered per keyword client-side). No auth. Handles meta objects as untagged enum variant, extracts salary range, tags.
+- **WeWorkRemotely** — Public RSS feed `weworkremotely.com/categories/remote-programming-jobs.rss`. No auth. Cached 5 min. "Company: Role" title parsing. Keyword-filtered client-side.
+
+**Known-broken sources (bot-blocked — will surface source errors, not crash):**
+- **Upwork** — RSS discontinued (410), search page fallback extracts `__JOB_POSTINGS_LIST_DATA__` JSON or anchor links. Bot-blocked in practice → returns source error.
+- **Fiverr** — Anti-bot challenge ("It needs a human touch"). `__NEXT_DATA__` parser works on real browser but non-browser gets blocked → source error.
+- **Freelancer** — Bot-blocked similarly.
+
+**Auto-discovery loop (`main.rs` auto_discovery_loop):**
+- Runs on a 600s interval, iterates all registered accounts
+- Only runs if `auto_pull_enabled` is set AND keywords are non-empty
+- Calls `run_scrape` with remotive + weworkremotely + remoteok only (not Indeed)
+- Auto-queues leads scoring at/above the fit threshold
+
+**Lead insertion and scoring (`mod.rs`):**
+- `run_scrape` collects all results, then inserts via `db.insert_lead` (dedupes by URL)
+- `queue_if_fit` scores each new lead against the user profile and marks `queued=true` if score ≥ threshold
+- `recompute_queued` re-syncs the full queue after each scrape run
+
+### What was being tested (interrupted)
+- Started `cargo run --release` in backend dir — process was interrupted before scrape test completed
+- Next step: register user, set keywords, hit `POST /scrape`, verify leads appear in `GET /leads`
+
 ## Remaining gaps (future work)
 
 - No Sepolia deployment yet (needs `.env` — blocked on credentials)

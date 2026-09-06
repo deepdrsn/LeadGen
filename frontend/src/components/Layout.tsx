@@ -2,6 +2,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { Icon } from "./Icon";
 import WalletButton from "./WalletButton";
 import { api, auth } from "../api";
+import { useSession } from "../session";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: "dashboard", end: true },
@@ -54,6 +55,28 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+function UserChip({ compact = false }: { compact?: boolean }) {
+  const { username } = useSession();
+  const initials = username.slice(0, 2).toUpperCase();
+  return (
+    <NavLink
+      to="/settings"
+      className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-800/60 px-3 py-2.5 transition-colors hover:border-indigo-500/40 hover:bg-slate-800"
+      title="Your profile"
+    >
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-xs font-bold text-white">
+        {initials}
+      </span>
+      {!compact && (
+        <span className="min-w-0 leading-tight">
+          <span className="block truncate text-sm font-semibold text-white">@{username}</span>
+          <span className="block text-[11px] text-slate-400">Your profile</span>
+        </span>
+      )}
+    </NavLink>
+  );
+}
+
 export default function Layout() {
   const onLogout = async () => {
     try {
@@ -76,6 +99,7 @@ export default function Layout() {
         </div>
         <div className="space-y-2 border-t border-slate-800 px-4 py-4">
           <WalletButton variant="dark" />
+          <UserChip />
           <button
             onClick={onLogout}
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
@@ -91,6 +115,7 @@ export default function Layout() {
           <div className="flex items-center gap-3 px-4 py-3">
             <Brand compact />
             <div className="ml-auto flex items-center gap-2">
+              <UserChip compact />
               <WalletButton variant="light" />
               <button
                 onClick={onLogout}

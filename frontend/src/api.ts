@@ -26,7 +26,7 @@ function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
 
-/** Notifies the app (e.g. to show the login screen) when auth expires. */
+/** When the token dies, nudge the app back to the login screen. */
 function emitUnauthorized() {
   window.dispatchEvent(new Event("leadgen:unauthorized"));
 }

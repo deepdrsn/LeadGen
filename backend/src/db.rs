@@ -1126,6 +1126,13 @@ mod tests {
             portfolio: None,
             linkedin: None,
             github: None,
+            upwork: None,
+            fiverr: None,
+            freelancer: None,
+            twitter: None,
+            website: None,
+            education: None,
+            certifications: None,
         };
         // High threshold -> not queued even after recompute.
         db.recompute_queued(&profile, 1000);

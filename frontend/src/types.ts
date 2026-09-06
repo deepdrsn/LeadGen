@@ -202,6 +202,13 @@ export interface Profile {
   portfolio: string | null;
   linkedin: string | null;
   github: string | null;
+  upwork: string | null;
+  fiverr: string | null;
+  freelancer: string | null;
+  twitter: string | null;
+  website: string | null;
+  education: string | null;
+  certifications: string | null;
 }
 
 export interface OutreachDraft {

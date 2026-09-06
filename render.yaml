@@ -40,7 +40,6 @@ services:
     runtime: static
     repo: https://github.com/Pratikeeyyyy/Work.git
     rootDir: frontend
-    plan: free
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
     envVars:

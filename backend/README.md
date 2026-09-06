@@ -56,7 +56,7 @@ by default.
 ## Scrapers
 
 | Source | Method | Notes |
-|--------|--------|-------|
+
 | Upwork | Legacy RSS + search-page fallback (`__JOB_POSTINGS_LIST_DATA__`/anchor scan) | Upwork discontinued public RSS (Aug 2024) and bot-blocks scrapers; parser degrades to a source error and recommends manual lead capture |
 | Freelancer | AJAX project search endpoint | Reliable |
 | Fiverr | `__NEXT_DATA__` JSON + regex fallback | Fiverr blocks bots; parser is defensive, falls back gracefully |

@@ -51,13 +51,14 @@ export default function App() {
       notify("Session expired — please log in again.", "error");
     };
     window.addEventListener("leadgen:unauthorized", onUnauthorized);
-    return () => window.removeEventListener("leadgen:unauthorized", onUnauthorized);
+    return () =>
+      window.removeEventListener("leadgen:unauthorized", onUnauthorized);
   }, [check, notify]);
 
   const handleAuthed = (uname: string) => {
     setUsername(uname);
     setAuthState("authed");
-    // Play the welcome animation once per session (i.e. only on a fresh login).
+    // Play the welcome animation once per session
     if (!sawWelcome.current) {
       sawWelcome.current = true;
       setWelcome(true);
@@ -79,7 +80,10 @@ export default function App() {
   return (
     <SessionProvider username={username ?? "user"}>
       {welcome && (
-        <WelcomeOverlay username={username ?? "user"} onDone={() => setWelcome(false)} />
+        <WelcomeOverlay
+          username={username ?? "user"}
+          onDone={() => setWelcome(false)}
+        />
       )}
       <AskPratikProvider>
         <Routes>

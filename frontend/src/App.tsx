@@ -1,21 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import WelcomeOverlay from "./components/WelcomeOverlay";
-import Dashboard from "./pages/Dashboard";
-import Leads from "./pages/Leads";
-import Applications from "./pages/Applications";
-import Discover from "./pages/Discover";
-import Clients from "./pages/Clients";
-import Contracts from "./pages/Contracts";
-import Settings from "./pages/Settings";
-import LinkedinCallback from "./pages/LinkedinCallback";
-import Login from "./pages/Login";
-import { api, auth } from "./api";
 import Spinner from "./components/Spinner";
+import { api, auth } from "./api";
 import { SessionProvider } from "./session";
 import { AskPratikProvider } from "./components/AskPratik";
 import { useToast } from "./components/Toast";
+
+import ErrorBoundary from "./components/ErrorBoundary";
+
+import { lazy } from "react";
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Leads = lazy(() => import("./pages/Leads"));
+const Applications = lazy(() => import("./pages/Applications"));
+const Discover = lazy(() => import("./pages/Discover"));
+const Clients = lazy(() => import("./pages/Clients"));
+const Contracts = lazy(() => import("./pages/Contracts"));
+const Settings = lazy(() => import("./pages/Settings"));
+const LinkedinCallback = lazy(() => import("./pages/LinkedinCallback"));
+const Login = lazy(() => import("./pages/Login"));
 
 type AuthState = "checking" | "authed" | "guest";
 
@@ -74,7 +78,7 @@ export default function App() {
   }
 
   if (authState === "guest") {
-    return <Login onSuccess={handleAuthed} />;
+    return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-slate-950"><Spinner className="h-8 w-8" /></div>}><Login onSuccess={handleAuthed} /></Suspense>;
   }
 
   return (
@@ -86,6 +90,8 @@ export default function App() {
         />
       )}
       <AskPratikProvider>
+        <ErrorBoundary>
+        <Suspense fallback={<div className="grid min-h-screen place-items-center bg-slate-950"><Spinner className="h-8 w-8" /></div>}>
         <Routes>
           <Route path="/linkedin/callback" element={<LinkedinCallback />} />
           <Route element={<Layout />}>
@@ -99,6 +105,8 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
+        </Suspense>
+        </ErrorBoundary>
       </AskPratikProvider>
     </SessionProvider>
   );

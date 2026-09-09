@@ -1,5 +1,6 @@
 use crate::models::NewLead;
 use crate::scraper::http_client;
+use std::sync::OnceLock;
 use urlencoding::encode;
 
 // Freelancer.com exposes an AJAX project search endpoint used by its own site.
@@ -124,12 +125,14 @@ fn extract_client(proj: &serde_json::Value) -> (Option<String>, Option<String>) 
 }
 
 fn strip_tags(s: &str) -> String {
-    let re = regex::Regex::new(r"<[^>]*>").unwrap();
+    static RE_TAG: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE_TAG.get_or_init(|| regex::Regex::new(r"<[^>]*>").unwrap());
     re.replace_all(s, " ").trim().to_string()
 }
 
 fn keyword_from_title(title: &str) -> String {
-    let re = regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap();
+    static RE_NONALNUM: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE_NONALNUM.get_or_init(|| regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap());
     let binding = re.replace_all(title, " ");
     let words: Vec<&str> = binding
         .split_whitespace()

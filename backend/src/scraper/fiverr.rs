@@ -1,6 +1,7 @@
 use crate::models::NewLead;
 use crate::scraper::http_client;
 use serde_json::Value;
+use std::sync::OnceLock;
 use urlencoding::encode;
 
 // Fiverr protects search pages with JS + anti-bot, but when a real browser
@@ -287,7 +288,8 @@ fn extract_tags(gig: &Value, title: &str) -> Option<String> {
     }
     if tags.is_empty() {
         // Fall back to significant words from the title.
-        let re = regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap();
+        static RE_NONALNUM: OnceLock<regex::Regex> = OnceLock::new();
+        let re = RE_NONALNUM.get_or_init(|| regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap());
         let binding = re.replace_all(title, " ");
         let words: Vec<&str> = binding
             .split_whitespace()
@@ -306,16 +308,20 @@ fn extract_tags(gig: &Value, title: &str) -> Option<String> {
 }
 
 fn strip_html(s: &str) -> String {
-    let re = regex::Regex::new(r"<[^>]*>").unwrap();
+    static RE_TAG: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE_TAG.get_or_init(|| regex::Regex::new(r"<[^>]*>").unwrap());
     re.replace_all(s, " ").trim().to_string()
 }
 
 /// Lightweight regex fallback for when the JSON payload is absent/blocked.
 fn regex_fallback(body: &str) -> Vec<NewLead> {
+    static RE_TITLE: OnceLock<regex::Regex> = OnceLock::new();
+    static RE_DESC: OnceLock<regex::Regex> = OnceLock::new();
+    static RE_LINK: OnceLock<regex::Regex> = OnceLock::new();
+    let title_re = RE_TITLE.get_or_init(|| regex::Regex::new(r#""title":"([^"]{5,140})"#).unwrap());
+    let desc_re = RE_DESC.get_or_init(|| regex::Regex::new(r#""description":"(.*?)","#).unwrap());
+    let link_re = RE_LINK.get_or_init(|| regex::Regex::new(r#""url":"(/[A-Za-z0-9\-_\.]+/[A-Za-z0-9\-_\.]+)"#).unwrap());
     let mut leads = Vec::new();
-    let title_re = regex::Regex::new(r#""title":"([^"]{5,140})"#).unwrap();
-    let desc_re = regex::Regex::new(r#""description":"(.*?)","#).unwrap();
-    let link_re = regex::Regex::new(r#""url":"(/[A-Za-z0-9\-_\.]+/[A-Za-z0-9\-_\.]+)"#).unwrap();
     let titles: Vec<String> = title_re
         .captures_iter(body)
         .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
@@ -358,7 +364,8 @@ fn regex_fallback(body: &str) -> Vec<NewLead> {
 }
 
 fn keyword_clean(title: &str) -> String {
-    let re = regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap();
+    static RE_NONALNUM: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE_NONALNUM.get_or_init(|| regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap());
     re.replace_all(title, " ")
         .split_whitespace()
         .take(4)

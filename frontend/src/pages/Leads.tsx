@@ -266,18 +266,23 @@ export default function Leads() {
                     <td className="px-3 py-3 text-slate-700">{lead.budget ?? "—"}</td>
                     <td className="hidden px-3 py-3 md:table-cell">
                       <div className="flex max-w-[200px] flex-wrap gap-1">
-                        {joinTags(lead.technologies)
-                          .slice(0, 3)
-                          .map((t) => (
-                            <span key={t} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
-                              {t}
-                            </span>
-                          ))}
-                        {joinTags(lead.technologies).length > 3 && (
-                          <span className="text-xs text-slate-400">
-                            +{joinTags(lead.technologies).length - 3}
-                          </span>
-                        )}
+                        {(() => {
+                          const tags = joinTags(lead.technologies);
+                          return (
+                            <>
+                              {tags.slice(0, 3).map((t) => (
+                                <span key={t} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
+                                  {t}
+                                </span>
+                              ))}
+                              {tags.length > 3 && (
+                                <span className="text-xs text-slate-400">
+                                  +{tags.length - 3}
+                                </span>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     </td>
                     <td className="hidden max-w-[160px] truncate px-3 py-3 text-slate-600 lg:table-cell">

@@ -1,5 +1,6 @@
 use crate::models::NewLead;
 use crate::scraper::http_client;
+use std::sync::OnceLock;
 use urlencoding::encode;
 
 // Upwork historically published public RSS job feeds, but discontinued them in
@@ -101,6 +102,10 @@ fn parse_rss(body: &str) -> Result<Vec<NewLead>, String> {
 /// We defensively scan for known markers and fall back to generic anchor/link
 /// extraction so it keeps working across layout changes.
 fn parse_search_page(body: &str) -> Result<Vec<NewLead>, String> {
+    static RE_HREF: OnceLock<regex::Regex> = OnceLock::new();
+    static RE_TEXT: OnceLock<regex::Regex> = OnceLock::new();
+    let href_re = RE_HREF.get_or_init(|| regex::Regex::new(r#"href="(/jobs/[^"]+|/freelance-jobs/[^"]+|/nx/search/jobs/[^"]+)"#).unwrap());
+    let text_re = RE_TEXT.get_or_init(|| regex::Regex::new(r#"class="[^"]*job[^"]*"[^>]*>\s*([A-Za-z0-9][^<]{20,200})"#).unwrap());
     let mut leads = Vec::new();
 
     // Try the embedded JSON blob(s) first.
@@ -111,9 +116,6 @@ fn parse_search_page(body: &str) -> Result<Vec<NewLead>, String> {
     }
 
     // Fall back to scanning anchors that look like job postings.
-    let href_re = regex::Regex::new(r#"href="(/jobs/[^"]+|/freelance-jobs/[^"]+|/nx/search/jobs/[^"]+)"#).unwrap();
-    let text_re =
-        regex::Regex::new(r#"class="[^"]*job[^"]*"[^>]*>\s*([A-Za-z0-9][^<]{20,200})"#).unwrap();
     let mut hrefs: Vec<String> = href_re
         .captures_iter(body)
         .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
@@ -315,7 +317,8 @@ fn extract_budget_fields(job: &serde_json::Value) -> (Option<String>, Option<f64
 }
 
 fn strip_html(s: &str) -> String {
-    let re = regex::Regex::new(r"<[^>]*>").unwrap();
+    static RE_TAG: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE_TAG.get_or_init(|| regex::Regex::new(r"<[^>]*>").unwrap());
     let cleaned = re
         .replace_all(s, " ")
         .replace("&amp;", "&")
@@ -358,8 +361,8 @@ fn extract_meta(title: &str, description: &str) -> (Option<String>, Option<Strin
         }
     }
     if budget.is_none() {
-        let budget_re = regex::Regex::new(r"(?i)budget:?\s*\$?([\d\w\s\.,\-]+)")
-            .unwrap();
+        static RE_BUDGET: OnceLock<regex::Regex> = OnceLock::new();
+        let budget_re = RE_BUDGET.get_or_init(|| regex::Regex::new(r"(?i)budget:?\s*\$?([\d\w\s\.,\-]+)").unwrap());
         if let Some(cap) = budget_re.captures(description) {
             let b = cap.get(1).map(|m| m.as_str().trim().to_string());
             if let Some(b) = b {
@@ -396,7 +399,8 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 fn keyword_clean(title: &str) -> String {
-    let re = regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap();
+    static RE_NONALNUM: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE_NONALNUM.get_or_init(|| regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap());
     re.replace_all(title, " ")
         .split_whitespace()
         .take(4)

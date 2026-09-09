@@ -22,7 +22,6 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=build /app/target/release/leadgen /usr/local/bin/leadgen
 
-# Render injects a writable volume path via DATABASE_PATH; default to ./data
 RUN mkdir -p /app/data
 ENV DATABASE_PATH=/app/data/leadgen.db
 EXPOSE 8080

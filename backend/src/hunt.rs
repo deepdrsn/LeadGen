@@ -1,6 +1,7 @@
 use crate::db::Db;
 use crate::models::{Lead, NewLead};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 // 
 // User profile (used for scoring + outreach personalisation)
@@ -30,56 +31,67 @@ pub struct Profile {
 
 impl Profile {
     pub fn from_db(db: &Db) -> Self {
+        static KEYS: &[&str] = &[
+            "profile.name", "profile.title", "profile.email", "profile.location",
+            "profile.rate", "profile.skills", "profile.experience", "profile.availability",
+            "profile.bio", "profile.portfolio", "profile.linkedin", "profile.github",
+            "profile.upwork", "profile.fiverr", "profile.freelancer", "profile.twitter",
+            "profile.website", "profile.education", "profile.certifications",
+        ];
+        let map = db.get_settings_batch(KEYS);
+        let val = |key: &str| -> Option<String> { map.get(key).cloned().flatten() };
+        let skills_raw = val("profile.skills").unwrap_or_default();
         Profile {
-            name: db.get_setting("profile.name"),
-            title: db.get_setting("profile.title"),
-            email: db.get_setting("profile.email"),
-            location: db.get_setting("profile.location"),
-            rate: db.get_setting("profile.rate"),
-            skills: db
-                .get_setting("profile.skills")
-                .unwrap_or_default()
+            name: val("profile.name"),
+            title: val("profile.title"),
+            email: val("profile.email"),
+            location: val("profile.location"),
+            rate: val("profile.rate"),
+            skills: skills_raw
                 .split(',')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect(),
-            experience: db.get_setting("profile.experience"),
-            availability: db.get_setting("profile.availability"),
-            bio: db.get_setting("profile.bio"),
-            portfolio: db.get_setting("profile.portfolio"),
-            linkedin: db.get_setting("profile.linkedin"),
-            github: db.get_setting("profile.github"),
-            upwork: db.get_setting("profile.upwork"),
-            fiverr: db.get_setting("profile.fiverr"),
-            freelancer: db.get_setting("profile.freelancer"),
-            twitter: db.get_setting("profile.twitter"),
-            website: db.get_setting("profile.website"),
-            education: db.get_setting("profile.education"),
-            certifications: db.get_setting("profile.certifications"),
+            experience: val("profile.experience"),
+            availability: val("profile.availability"),
+            bio: val("profile.bio"),
+            portfolio: val("profile.portfolio"),
+            linkedin: val("profile.linkedin"),
+            github: val("profile.github"),
+            upwork: val("profile.upwork"),
+            fiverr: val("profile.fiverr"),
+            freelancer: val("profile.freelancer"),
+            twitter: val("profile.twitter"),
+            website: val("profile.website"),
+            education: val("profile.education"),
+            certifications: val("profile.certifications"),
         }
     }
 
     pub fn save(&self, db: &Db) -> Result<(), rusqlite::Error> {
-        db.set_setting("profile.name", self.name.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.title", self.title.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.email", self.email.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.location", self.location.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.rate", self.rate.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.skills", &self.skills.join(", "))?;
-        db.set_setting("profile.experience", self.experience.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.availability", self.availability.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.bio", self.bio.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.portfolio", self.portfolio.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.linkedin", self.linkedin.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.github", self.github.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.upwork", self.upwork.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.fiverr", self.fiverr.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.freelancer", self.freelancer.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.twitter", self.twitter.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.website", self.website.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.education", self.education.as_deref().unwrap_or(""))?;
-        db.set_setting("profile.certifications", self.certifications.as_deref().unwrap_or(""))?;
-        Ok(())
+        let skills = self.skills.join(", ");
+        let entries: Vec<(&str, &str)> = vec![
+            ("profile.name", self.name.as_deref().unwrap_or("")),
+            ("profile.title", self.title.as_deref().unwrap_or("")),
+            ("profile.email", self.email.as_deref().unwrap_or("")),
+            ("profile.location", self.location.as_deref().unwrap_or("")),
+            ("profile.rate", self.rate.as_deref().unwrap_or("")),
+            ("profile.skills", &skills),
+            ("profile.experience", self.experience.as_deref().unwrap_or("")),
+            ("profile.availability", self.availability.as_deref().unwrap_or("")),
+            ("profile.bio", self.bio.as_deref().unwrap_or("")),
+            ("profile.portfolio", self.portfolio.as_deref().unwrap_or("")),
+            ("profile.linkedin", self.linkedin.as_deref().unwrap_or("")),
+            ("profile.github", self.github.as_deref().unwrap_or("")),
+            ("profile.upwork", self.upwork.as_deref().unwrap_or("")),
+            ("profile.fiverr", self.fiverr.as_deref().unwrap_or("")),
+            ("profile.freelancer", self.freelancer.as_deref().unwrap_or("")),
+            ("profile.twitter", self.twitter.as_deref().unwrap_or("")),
+            ("profile.website", self.website.as_deref().unwrap_or("")),
+            ("profile.education", self.education.as_deref().unwrap_or("")),
+            ("profile.certifications", self.certifications.as_deref().unwrap_or("")),
+        ];
+        db.set_settings_batch(&entries)
     }
 }
 
@@ -264,6 +276,12 @@ pub fn linkedin_auth_url(
     )
 }
 
+/// Returns a shared HTTP client for LinkedIn OAuth requests.
+fn linkedin_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| reqwest::Client::new())
+}
+
 /// Exchange the LinkedIn authorization code for an access token.
 /// Requires the app's client secret and the same redirect URI. Returns the raw
 /// JSON (containing access_token, expires_in, scope).
@@ -273,7 +291,7 @@ pub async fn exchange_linkedin_code(
     redirect_uri: &str,
     code: &str,
 ) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::new();
+    let client = linkedin_http_client();
     let url = "https://www.linkedin.com/oauth/v2/accessToken";
     let resp = client
         .post(url)
@@ -300,7 +318,7 @@ pub async fn exchange_linkedin_code(
 
 /// Fetch the current member's profile (used to confirm a successful connection).
 pub async fn linkedin_me(token: &str) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::new();
+    let client = linkedin_http_client();
     let resp = client
         .get("https://api.linkedin.com/v2/userinfo")
         .bearer_auth(token)

@@ -1,5 +1,6 @@
 use crate::models::NewLead;
 use crate::scraper::http_client;
+use std::sync::OnceLock;
 use urlencoding::encode;
 
 // Indeed supports an openly documented RSS job feed that (unlike Upwork/Fiverr/
@@ -62,18 +63,33 @@ fn parse(body: &str, keyword: &str) -> Result<Vec<NewLead>, String> {
     Ok(leads)
 }
 
+static RE_TAG: OnceLock<regex::Regex> = OnceLock::new();
+static RE_AMP: OnceLock<regex::Regex> = OnceLock::new();
+static RE_LT: OnceLock<regex::Regex> = OnceLock::new();
+static RE_GT: OnceLock<regex::Regex> = OnceLock::new();
+static RE_QUOT: OnceLock<regex::Regex> = OnceLock::new();
+static RE_APOS: OnceLock<regex::Regex> = OnceLock::new();
+static RE_NBSP: OnceLock<regex::Regex> = OnceLock::new();
+static RE_COMPANY: OnceLock<regex::Regex> = OnceLock::new();
+static RE_LOCATION: OnceLock<regex::Regex> = OnceLock::new();
+static RE_NONALNUM: OnceLock<regex::Regex> = OnceLock::new();
+
+fn re_tag() -> &'static regex::Regex { RE_TAG.get_or_init(|| regex::Regex::new(r"<[^>]*>").unwrap()) }
+fn re_amp() -> &'static regex::Regex { RE_AMP.get_or_init(|| regex::Regex::new(r"&amp;").unwrap()) }
+fn re_lt() -> &'static regex::Regex { RE_LT.get_or_init(|| regex::Regex::new(r"&lt;").unwrap()) }
+fn re_gt() -> &'static regex::Regex { RE_GT.get_or_init(|| regex::Regex::new(r"&gt;").unwrap()) }
+fn re_quot() -> &'static regex::Regex { RE_QUOT.get_or_init(|| regex::Regex::new(r"&quot;").unwrap()) }
+fn re_apos() -> &'static regex::Regex { RE_APOS.get_or_init(|| regex::Regex::new(r"&#39;|&apos;").unwrap()) }
+fn re_nbsp() -> &'static regex::Regex { RE_NBSP.get_or_init(|| regex::Regex::new(r"&nbsp;").unwrap()) }
+fn re_company() -> &'static regex::Regex { RE_COMPANY.get_or_init(|| regex::Regex::new(r"(?i)\s+-\s+([A-Za-z0-9&'. ]{2,60})\s+-\s+[A-Za-z]").unwrap()) }
+fn re_location() -> &'static regex::Regex { RE_LOCATION.get_or_init(|| regex::Regex::new(r"(?i)(remote|new york|los angeles|san francisco|austin|seattle|chicago|boston|denver|[\w\s]+,\s*[A-Z]{2})\b").unwrap()) }
+fn re_nonalnum() -> &'static regex::Regex { RE_NONALNUM.get_or_init(|| regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap()) }
+
 fn strip_html(input: &str) -> String {
-    let re = regex::Regex::new(r"<[^>]*>").unwrap();
-    let stripped = re.replace_all(input, " ");
-    let amp = regex::Regex::new(r"&amp;").unwrap();
-    let lt = regex::Regex::new(r"&lt;").unwrap();
-    let gt = regex::Regex::new(r"&gt;").unwrap();
-    let quot = regex::Regex::new(r"&quot;").unwrap();
-    let apos = regex::Regex::new(r"&#39;|&apos;").unwrap();
-    let nbsp = regex::Regex::new(r"&nbsp;").unwrap();
+    let stripped = re_tag().replace_all(input, " ");
     let mut s = stripped.to_string();
-    for re in [amp, lt, gt, quot, apos, nbsp] {
-        s = re.replace_all(&s, "").to_string();
+    for re_fn in [re_amp, re_lt, re_gt, re_quot, re_apos, re_nbsp] {
+        s = re_fn().replace_all(&s, "").to_string();
     }
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -90,10 +106,7 @@ fn truncate(s: &str, max: usize) -> String {
 
 // Indeed feeds often include "Company - Location" in the title or description.
 fn guess_company(input: &str) -> Option<String> {
-    // Look for a likely company name preceding a location in the title pattern
-    // e.g. "Fullstack Engineer  - Acme Corp  - New York, NY"
-    let re = regex::Regex::new(r"(?i)\s+-\s+([A-Za-z0-9&'. ]{2,60})\s+-\s+[A-Za-z]").unwrap();
-    if let Some(cap) = re.captures(input) {
+    if let Some(cap) = re_company().captures(input) {
         let raw = cap[1].trim();
         if !raw.is_empty() && raw.chars().count() <= 60 {
             return Some(raw.to_string());
@@ -103,16 +116,15 @@ fn guess_company(input: &str) -> Option<String> {
 }
 
 fn guess_location(input: &str) -> Option<String> {
-    let re = regex::Regex::new(r"(?i)(remote|new york|los angeles|san francisco|austin|seattle|chicago|boston|denver|[\w\s]+,\s*[A-Z]{2})\b").unwrap();
-    re.captures(input)
+    re_location()
+        .captures(input)
         .map(|c| c[0].trim().to_string())
         .filter(|s| s.chars().count() <= 80)
 }
 
 fn keyword_clean(keyword: &str, title: &str) -> String {
     let mut terms = vec![keyword.trim().to_string()];
-    let re = regex::Regex::new(r"[^a-zA-Z0-9 ]").unwrap();
-    let t = re.replace_all(title, " ");
+    let t = re_nonalnum().replace_all(title, " ");
     for word in t.split_whitespace().take(3) {
         if word.to_lowercase() != keyword.trim().to_lowercase() {
             terms.push(word.to_string());

@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 export interface Session {
   username: string;
@@ -7,7 +7,8 @@ export interface Session {
 const SessionContext = createContext<Session | null>(null);
 
 export function SessionProvider({ username, children }: Session & { children: ReactNode }) {
-  return <SessionContext.Provider value={{ username }}>{children}</SessionContext.Provider>;
+  const value = useMemo(() => ({ username }), [username]);
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
 export function useSession(): Session {

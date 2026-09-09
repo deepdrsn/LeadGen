@@ -10,6 +10,7 @@ use crate::db::Db;
 use crate::hunt;
 use crate::models::{NewLead, ScrapeResponse};
 use futures::future::join_all;
+use std::sync::OnceLock;
 use tokio::time::{sleep, Duration};
 
 pub const USER_AGENTS: [&str; 4] = [
@@ -19,10 +20,15 @@ pub const USER_AGENTS: [&str; 4] = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0",
 ];
 
+/// Singleton HTTP client reused across all scrape requests. Connection pooling,
+/// TLS session cache, and DNS resolver are created once and shared.
 fn http_client() -> Result<reqwest::Client, reqwest::Error> {
-    let rng = rand::random::<usize>() % USER_AGENTS.len();
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c.clone());
+    }
     let client = reqwest::Client::builder()
-        .user_agent(USER_AGENTS[rng])
+        .user_agent(USER_AGENTS[0])
         .default_headers({
             let mut h = reqwest::header::HeaderMap::new();
             if let Ok(accept) = reqwest::header::HeaderValue::from_str(
@@ -37,6 +43,7 @@ fn http_client() -> Result<reqwest::Client, reqwest::Error> {
         })
         .timeout(Duration::from_secs(25))
         .build()?;
+    let _ = CLIENT.set(client.clone());
     Ok(client)
 }
 

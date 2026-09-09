@@ -489,8 +489,7 @@ async fn deploy_contract(
     if contract_address.len() < 2 || !contract_address.starts_with("0x") {
         return Err((axum::http::StatusCode::BAD_REQUEST, "a contract_address (0x…) is required".into()));
     }
-    let contracts = db.list_contracts().map_err(rusqlite_err)?;
-    if !contracts.iter().any(|c| c.id == id) {
+    if db.get_contract(id).map_err(rusqlite_err)?.is_none() {
         return Err((axum::http::StatusCode::NOT_FOUND, "contract not found".into()));
     }
     db.update_contract_deployment(id, "deployed", &tx_hash, Some(&contract_address))
@@ -517,8 +516,7 @@ async fn update_contract_status(
     if !valid.contains(&s.status.as_str()) {
         return Err((axum::http::StatusCode::BAD_REQUEST, "invalid status".into()));
     }
-    let contracts = db.list_contracts().map_err(rusqlite_err)?;
-    if !contracts.iter().any(|c| c.id == id) {
+    if db.get_contract(id).map_err(rusqlite_err)?.is_none() {
         return Err((axum::http::StatusCode::NOT_FOUND, "contract not found".into()));
     }
     db.update_contract_status(id, &s.status).map_err(rusqlite_err)?;

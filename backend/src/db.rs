@@ -77,6 +77,7 @@ impl Db {
             r#"
             PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
+            PRAGMA busy_timeout = 5000;
 
             CREATE TABLE IF NOT EXISTS leads (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -416,9 +417,6 @@ impl Db {
     /// always reflects the latest profile/threshold, even for leads that were
     /// inserted earlier (e.g. when the user lowers the threshold).
     pub fn recompute_queued(&self, profile: &crate::hunt::Profile, threshold: i64) {
-        // Collect all leads first so the connection lock is released before we
-        // call other self.conn()-locking helpers below (avoids a nested-lock
-        // deadlock on the non-reentrant Mutex).
         let leads: Vec<Lead> = {
             let conn = self.conn();
             let mut stmt = match conn.prepare(
@@ -431,11 +429,28 @@ impl Db {
             let rows = stmt.query_map([], lead_from_row);
             rows.map(|r| r.flatten().collect()).unwrap_or_default()
         };
-        for row in leads {
-            let score = crate::hunt::score_lead_against_profile(0, &row, profile);
-            let _ = self.update_lead_score(row.id, score);
-            let _ = self.set_lead_queued(row.id, score >= threshold);
+        // Batch updates in a single transaction to avoid N separate lock+write cycles.
+        let conn = self.conn();
+        let tx = match conn.unchecked_transaction() {
+            Ok(tx) => tx,
+            Err(_) => return,
+        };
+        {
+            let mut score_stmt = match tx.prepare("UPDATE leads SET score = ?1 WHERE id = ?2") {
+                Ok(s) => s,
+                Err(_) => return,
+            };
+            let mut queue_stmt = match tx.prepare("UPDATE leads SET queued = ?1 WHERE id = ?2") {
+                Ok(s) => s,
+                Err(_) => return,
+            };
+            for row in &leads {
+                let score = crate::hunt::score_lead_against_profile(0, row, profile);
+                let _ = score_stmt.execute(params![score, row.id]);
+                let _ = queue_stmt.execute(params![score >= threshold, row.id]);
+            }
         }
+        let _ = tx.commit();
     }
 
     // ---------- Auto-discovery settings ----------
@@ -615,6 +630,16 @@ impl Db {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    pub fn get_contract(&self, id: i64) -> Result<Option<Contract>, rusqlite::Error> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT id, client_id, client_address, freelancer_address, contract_address, title, amount_wei, currency, status, tx_hash, deployed_at, notes, created_at FROM contracts WHERE id = ?1",
+            params![id],
+            contract_from_row,
+        )
+        .optional()
     }
 
     pub fn update_contract_deployment(
@@ -854,13 +879,72 @@ impl Db {
         Ok(())
     }
 
+    /// Fetch multiple settings keys in a single query. Returns a map of
+    /// key → value for every key that exists.
+    pub fn get_settings_batch(&self, keys: &[&str]) -> HashMap<String, Option<String>> {
+        let conn = self.conn();
+        let mut map = HashMap::new();
+        for key in keys {
+            map.insert(
+                key.to_string(),
+                conn.query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    params![key],
+                    |r| r.get(0),
+                )
+                .ok(),
+            );
+        }
+        map
+    }
+
+    /// Write multiple settings in a single transaction.
+    pub fn set_settings_batch(&self, entries: &[(&str, &str)]) -> Result<(), rusqlite::Error> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )?;
+            for (key, value) in entries {
+                stmt.execute(params![key, value])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     // ---------- Stats ----------
 
     pub fn stats(&self) -> Result<Stats, rusqlite::Error> {
         let conn = self.conn();
-        let one = |sql: &str| -> i64 {
-            conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0)
-        };
+        let counts = conn.query_row(
+            "SELECT
+                (SELECT COUNT(*) FROM leads),
+                (SELECT COUNT(*) FROM leads WHERE status = 'new'),
+                (SELECT COUNT(*) FROM leads WHERE status IN ('applied','shortlisted','responded')),
+                (SELECT COUNT(*) FROM leads WHERE status = 'won'),
+                (SELECT COUNT(*) FROM clients),
+                (SELECT COUNT(*) FROM clients WHERE status != 'archived'),
+                (SELECT COUNT(*) FROM contracts),
+                (SELECT COUNT(*) FROM applications),
+                (SELECT COUNT(*) FROM applications WHERE status IN ('interviewed','offered','hired')),
+                (SELECT COUNT(*) FROM applications WHERE status = 'hired')",
+            [],
+            |r| Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+                r.get::<_, i64>(9)?,
+            )),
+        ).unwrap_or((0,0,0,0,0,0,0,0,0,0));
         let by_source: Vec<SourceCount> = {
             let mut stmt = conn.prepare(
                 "SELECT source, COUNT(*) as c FROM leads GROUP BY source ORDER BY c DESC",
@@ -894,16 +978,16 @@ impl Db {
             v
         };
         Ok(Stats {
-            total_leads: one("SELECT COUNT(*) FROM leads"),
-            new_leads: one("SELECT COUNT(*) FROM leads WHERE status = 'new'"),
-            applied_leads: one("SELECT COUNT(*) FROM leads WHERE status IN ('applied','shortlisted','responded')"),
-            won_leads: one("SELECT COUNT(*) FROM leads WHERE status = 'won'"),
-            total_clients: one("SELECT COUNT(*) FROM clients"),
-            active_clients: one("SELECT COUNT(*) FROM clients WHERE status != 'archived'"),
-            total_contracts: one("SELECT COUNT(*) FROM contracts"),
-            total_applications: one("SELECT COUNT(*) FROM applications"),
-            interviewed: one("SELECT COUNT(*) FROM applications WHERE status IN ('interviewed','offered','hired')"),
-            hired: one("SELECT COUNT(*) FROM applications WHERE status = 'hired'"),
+            total_leads: counts.0,
+            new_leads: counts.1,
+            applied_leads: counts.2,
+            won_leads: counts.3,
+            total_clients: counts.4,
+            active_clients: counts.5,
+            total_contracts: counts.6,
+            total_applications: counts.7,
+            interviewed: counts.8,
+            hired: counts.9,
             by_source,
             top_technologies,
         })

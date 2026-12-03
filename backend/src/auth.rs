@@ -31,7 +31,7 @@ fn random_bytes(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
     if SystemRandom::new().fill(&mut buf).is_err() {
         buf.clear();
-        buf.extend(std::iter::repeat(0u8).take(n));
+        buf.extend(std::iter::repeat_n(0u8, n));
     }
     buf
 }

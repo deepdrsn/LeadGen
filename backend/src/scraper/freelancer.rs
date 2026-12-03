@@ -81,13 +81,13 @@ fn parse(body: &str) -> Result<Vec<NewLead>, String> {
                             .join(", ")
                     })
                     .filter(|s| !s.is_empty())
-                    .or_else(|| Some(keyword_from_title(&title))),
+                    .or_else(|| Some(keyword_from_title(title))),
                 client_name: username.map(|u| u.replace('_', " ").to_string()),
                 posted_date: proj
                     .get("time_updated")
                     .or_else(|| proj.get("time_submitted"))
                     .and_then(|v| v.as_i64())
-                    .map(|ts| ts_to_date(ts as i64)),
+                    .map(ts_to_date),
             });
         }
     }

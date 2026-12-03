@@ -973,7 +973,7 @@ impl Db {
                 .into_iter()
                 .map(|(tech, count)| TechCount { tech, count })
                 .collect();
-            v.sort_by(|a, b| b.count.cmp(&a.count));
+            v.sort_by_key(|b| std::cmp::Reverse(b.count));
             v.truncate(10);
             v
         };
@@ -1086,17 +1086,13 @@ fn score_lead(l: &NewLead) -> i64 {
     }
     if let Some(budget) = &l.budget {
         score += 10;
-        let upper = parse_budget_number(budget);
-        match upper {
-            Some(v) => {
-                if v >= 1000.0 {
-                    score += 20;
-                } else if v >= 500.0 {
-                    score += 10;
-                }
-            }
-            None => {}
-        }
+        if let Some(v) = parse_budget_number(budget) {
+    if v >= 1000.0 {
+        score += 20;
+    } else if v >= 500.0 {
+        score += 10;
+    }
+}
     }
     if l.client_name.is_some() {
         score += 10;

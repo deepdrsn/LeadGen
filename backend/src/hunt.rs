@@ -279,7 +279,7 @@ pub fn linkedin_auth_url(
 /// Returns a shared HTTP client for LinkedIn OAuth requests.
 fn linkedin_http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| reqwest::Client::new())
+    CLIENT.get_or_init(reqwest::Client::new)
 }
 
 /// Exchange the LinkedIn authorization code for an access token.

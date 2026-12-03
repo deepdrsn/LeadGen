@@ -114,7 +114,7 @@ fn collect_gig_arrays<'a>(node: &'a Value, out: &mut Vec<&'a Value>, depth: usiz
                 .iter()
                 .take(1)
                 .all(|v| v.is_object() && (v.get("title").is_some() || v.get("gigTitle").is_some()));
-            if looks_like_gigs && arr.len() >= 1 {
+            if looks_like_gigs && !arr.is_empty() {
                 out.extend(arr.iter());
             } else {
                 for item in arr {

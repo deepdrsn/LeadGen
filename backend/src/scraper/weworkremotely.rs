@@ -25,16 +25,10 @@ pub async fn fetch(keyword: &str) -> Result<Vec<NewLead>, String> {
         let guard = CACHE
             .lock()
             .map_err(|_| "cache lock poisoned".to_string())?;
-        match guard.as_ref() {
-            Some(c) if c
-                .fetched_at
-                .map(|t| t.elapsed() < CACHE_TTL)
-                .unwrap_or(false) =>
-            {
-                true
-            }
-            _ => false,
-        }
+        matches!(guard.as_ref(), Some(c) if c
+            .fetched_at
+            .map(|t| t.elapsed() < CACHE_TTL)
+            .unwrap_or(false))
     };
 
     if !fresh {
@@ -105,7 +99,7 @@ fn parse(body: &str, _fallback_base: &str) -> Result<Vec<NewLead>, String> {
                     .unwrap_or(title.clone())
             },
             description: {
-                let d = item.description().map(|x| strip_html(x)).unwrap_or_default();
+                let d = item.description().map(strip_html).unwrap_or_default();
                 if d.is_empty() {
                     format!("Sourced from We Work Remotely. Apply at: {}", link)
                 } else {

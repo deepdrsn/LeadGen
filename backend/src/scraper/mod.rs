@@ -60,11 +60,11 @@ fn dedupe_truncate(list: Vec<String>, max: usize) -> Vec<String> {
 
 pub async fn run_scrape(
     db: Db,
-    sources: &Vec<String>,
-    keywords: &Vec<String>,
+    sources: &[String],
+    keywords: &[String],
     max_per_run: usize,
 ) -> ScrapeResponse {
-    let keywords = dedupe_truncate(keywords.clone(), 20);
+    let keywords = dedupe_truncate(keywords.to_vec(), 20);
     // Indeed uses a plain `q` keyword query plus an optional `l` location.
     let location = db.get_setting("location");
     // Profile fit drives the auto-queue: any freshly discovered lead that scores

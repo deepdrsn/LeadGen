@@ -30,11 +30,9 @@ async fn auto_discovery_loop(users_db: db::Db) {
                 );
                 let result = scraper::run_scrape(
                     user_db.clone(),
-                    &vec![
-                        "remotive".to_string(),
-                        "weworkremotely".to_string(),
-                        "remoteok".to_string(),
-                    ],
+                    &["remotive".to_string(),
+                         "weworkremotely".to_string(),
+                         "remoteok".to_string()],
                     &keywords,
                     100,
                 )

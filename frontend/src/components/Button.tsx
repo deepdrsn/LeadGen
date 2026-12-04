@@ -1,15 +1,34 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-type Variant = "primary" | "secondary" | "ghost" | "danger";
+type Variant =
+  | "primary"
+  | "secondary"
+  | "ghost"
+  | "danger"
+  | "green"
+  | "sunglow"
+  | "gold"
+  | "pro";
+
 type Size = "sm" | "md";
 
 const variants: Record<Variant, string> = {
   primary:
-    "bg-indigo-600 text-white hover:bg-indigo-500 disabled:bg-indigo-300",
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-indigo-600 text-white hover:bg-indigo-500 disabled:bg-indigo-300",
   secondary:
-    "bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50",
-  ghost: "text-slate-600 hover:bg-slate-100",
-  danger: "bg-rose-600 text-white hover:bg-rose-500 disabled:bg-rose-300",
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:text-slate-500",
+  ghost:
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed text-slate-600 hover:bg-slate-100 disabled:text-slate-400",
+  danger:
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-rose-600 text-white hover:bg-rose-500 disabled:bg-rose-300",
+  green:
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-green-600 text-white hover:bg-green-500 disabled:bg-green-300",
+  sunglow:
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sunglow-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-sunglow text-bakers-chocolate hover:bg-sunglow disabled:bg-sunglow-200",
+  gold:
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-gold-500 text-gold-700 hover:bg-gold-400 disabled:bg-gold-200",
+  pro:
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-pro-blue text-gold-300 border border-gold-200/20 hover:bg-pro-blue/20",
 };
 
 const sizes: Record<Size, string> = {
@@ -37,14 +56,15 @@ export default function Button({
   return (
     <button
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed ${variants[variant]} ${sizes[size]} ${className}`}
+      className={`
+        ${variants[variant]}
+        ${sizes[size]}
+        ${className}
+        ${loading ? "opacity-50 cursor-not-allowed" : ""}
+      `}
       {...rest}
     >
-      {loading ? (
-        <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-      ) : (
-        icon
-      )}
+      {icon && <span className="flex-shrink-0">{icon}</span>}
       {children}
     </button>
   );

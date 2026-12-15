@@ -59,7 +59,7 @@ Public RSS/APIs/manual sources
 ### `auth.rs`
 
 - Generates password PBKDF2 hashes.
-- Generates and validates in-memory bearer sessions.
+- Generates and validates SQLite-backed bearer sessions.
 - Binds sessions to usernames.
 
 ### `db.rs`
@@ -104,6 +104,9 @@ Per-user database:
 - `contracts`
 - `settings`
 - `applications`
+- `resumes`
+- `opportunity_metadata`
+- `opportunity_duplicates`
 
 Main lead fields include source, title, description, URL, budget, location, technologies, client name, status, score, queue state, notes, and posting/creation dates.
 

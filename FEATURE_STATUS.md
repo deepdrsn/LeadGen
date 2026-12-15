@@ -1,5 +1,17 @@
 # LeadGen Feature Status
 
+## Post-audit implementation update
+
+The following inherited audit gaps have been implemented since the initial audit:
+
+- Frontend TypeScript and Tailwind build mismatches were fixed.
+- Sessions are now stored in the central SQLite database and survive backend restarts.
+- Account role migration and role-gated `/admin/users` APIs were added.
+- PDF/DOCX resume upload, 10 MB validation, SQLite storage, text extraction and review JSON were added.
+- Opportunity metadata, freshness timestamps, verification states and duplicate-review records were added.
+- Match explanations now expose matched skills, missing skills, location and recency factors.
+- Dashboard statistics now include due applications, status distribution and 30-day application trends.
+
 Status meanings follow the master plan:
 
 - **Fully implemented and tested:** verified code and successful execution.
@@ -16,7 +28,7 @@ Status meanings follow the master plan:
 | Registration | Implemented but needs improvement | Validation exists; no email verification or recovery |
 | Login | Implemented but needs improvement | PBKDF2 verification exists; no throttle |
 | Logout | Implemented but needs improvement | Revokes in-memory token |
-| Session expiration | Partially implemented | Seven-day TTL exists in memory only |
+| Session expiration | Implemented but needs improvement | SQLite-backed seven-day TTL survives restarts; renewal policy remains to be expanded |
 | Session renewal | Not implemented | No refresh or sliding renewal |
 | Password recovery | Not implemented | No reset flow |
 | User roles | Not implemented | No role table or authorization policy |
@@ -28,10 +40,10 @@ Status meanings follow the master plan:
 | Feature | Status | Notes |
 |---|---|---|
 | Manual profile fields | Partially implemented | Skills, location, experience, education and certifications exist |
-| Resume upload | Not implemented | No route or storage |
-| PDF/DOCX validation | Not implemented | No file validation |
-| Resume parsing | Not implemented | No parser |
-| Extracted skill review | Not implemented | No extracted-data workflow |
+| Resume upload | Implemented but needs improvement | PDF/DOCX multipart upload and per-user SQLite storage are implemented |
+| PDF/DOCX validation | Implemented but needs improvement | 10 MB limit and format detection are implemented; content validation should be expanded |
+| Resume parsing | Partially implemented | PDF text extraction and DOCX XML text extraction are implemented |
+| Extracted skill review | Implemented but needs improvement | Structured review JSON and frontend display are implemented; explicit correction workflow remains |
 | Employment/location preferences | Not implemented | No structured preference model |
 
 ## Opportunity discovery
@@ -47,8 +59,8 @@ Status meanings follow the master plan:
 | Freelancer | Partially implemented | API-style parser exists |
 | Manual URL import | Implemented but needs improvement | API exists; metadata/freshness validation incomplete |
 | Nepal and location filters | Not implemented | Location is only free text |
-| Duplicate detection | Not implemented | No duplicate model or similarity workflow |
-| Freshness verification | Partially implemented | Posting date exists; no expiry/last check/status model |
+| Duplicate detection | Implemented but needs improvement | Normalized similarity candidates are stored for manual review; automatic merge remains disabled |
+| Freshness verification | Implemented but needs improvement | Metadata tracks expiry, last check, verification status and original source URL |
 | Admin source management | Not implemented | No role or review workflow |
 
 ## Recommendation and career assistance
@@ -56,8 +68,8 @@ Status meanings follow the master plan:
 | Feature | Status | Notes |
 |---|---|---|
 | Weighted score | Partially implemented | Skills, location and recency only |
-| Match explanation | Not implemented | Score has no matched/missing factor output |
-| Missing skills | Not implemented | No structured skill-gap result |
+| Match explanation | Implemented but needs improvement | API exposes matched and missing skills plus location and recency factors |
+| Missing skills | Implemented but needs improvement | Match explanation identifies profile skills absent from an opportunity |
 | Partial skills | Not implemented | No compatibility normalization |
 | Education/experience weighting | Not implemented | Profile fields exist but matching does not use them |
 | Semantic similarity | Not implemented | No embeddings or semantic module |

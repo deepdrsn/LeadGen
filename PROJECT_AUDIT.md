@@ -18,6 +18,15 @@ The repository root for this audit is `LeadGen/`.
 
 ## 2. Executive summary
 
+Post-audit implementation note:
+
+- Stabilization fixes now allow the frontend to typecheck and produce a production build.
+- Backend tests execute successfully after installing the Visual Studio C++ Build Tools.
+- Sessions persist in SQLite and survive process restarts.
+- Resume upload, PDF/DOCX extraction and review JSON are implemented.
+- Opportunity metadata, duplicate-review records and explainable match explanations are implemented.
+- Application due counts, status distribution and 30-day trends are returned by the backend.
+
 The existing application is a Rust/Axum + SQLite + React/TypeScript lead and freelance pipeline. It has multi-user bearer-token authentication, per-user SQLite databases, lead and application tracking, profile/settings storage, public-source collection, template outreach, a dashboard, LinkedIn OAuth configuration, and a separate Solidity escrow system.
 
 The revised master plan is materially different. LeadGen should be an intelligent career opportunity platform focused on explainable job matching, resume parsing, profile intelligence, duplicate/freshness detection, skill-gap analysis, application tracking, analytics, and Nepal/international opportunity discovery. Several current features are unrelated or counter to that scope, especially escrow, cryptocurrency wallet integration, client management, and blockchain contracts.

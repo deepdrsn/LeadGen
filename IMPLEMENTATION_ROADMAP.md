@@ -1,5 +1,15 @@
 # LeadGen Implementation Roadmap
 
+## Implementation status
+
+- Phase 1 stabilization: implemented and verified.
+- Phase 2 authentication foundation: implemented and verified.
+- Phase 3 resume/profile foundation: implemented and verified.
+- Phase 4 opportunity metadata and duplicate foundation: implemented.
+- Phase 5 weighted explanation foundation: implemented.
+- Phase 6 application tracking and analytics: existing tracking expanded with due/status/trend analytics.
+- Phase 7 role-gated admin API foundation: implemented; the UI and final role-management workflow remain follow-up work.
+
 This roadmap follows the revised master plan. It does not authorize implementation now; work should begin only after user approval.
 
 ## Recommended principles

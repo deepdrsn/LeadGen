@@ -174,6 +174,28 @@ impl Db {
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
+            CREATE TABLE IF NOT EXISTS opportunity_metadata (
+                lead_id INTEGER PRIMARY KEY REFERENCES leads(id) ON DELETE CASCADE,
+                employment_type TEXT,
+                location_scope TEXT,
+                expiry_date TEXT,
+                last_checked_at TEXT,
+                verification_status TEXT NOT NULL DEFAULT 'unverified',
+                original_source_url TEXT,
+                duplicate_of INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+                review_status TEXT NOT NULL DEFAULT 'active'
+            );
+
+            CREATE TABLE IF NOT EXISTS opportunity_duplicates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                duplicate_lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                similarity REAL NOT NULL,
+                review_status TEXT NOT NULL DEFAULT 'needs_review',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(lead_id, duplicate_lead_id)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_app_lead ON applications(lead_id);
 
             -- Multi-user account registry. Each registered user gets their own
@@ -887,6 +909,133 @@ impl Db {
         let conn = self.conn();
         let changed = conn.execute("DELETE FROM resumes WHERE id = ?1", params![id])?;
         Ok(changed > 0)
+    }
+
+    pub fn get_opportunity_metadata(
+        &self,
+        lead_id: i64,
+    ) -> Result<serde_json::Value, rusqlite::Error> {
+        let conn = self.conn();
+        let row = conn
+            .query_row(
+                "SELECT lead_id, employment_type, location_scope, expiry_date, last_checked_at,
+                        verification_status, original_source_url, duplicate_of, review_status
+                 FROM opportunity_metadata WHERE lead_id = ?1",
+                params![lead_id],
+                |r| {
+                    Ok(serde_json::json!({
+                        "lead_id": r.get::<_, i64>(0)?,
+                        "employment_type": r.get::<_, Option<String>>(1)?,
+                        "location_scope": r.get::<_, Option<String>>(2)?,
+                        "expiry_date": r.get::<_, Option<String>>(3)?,
+                        "last_checked_at": r.get::<_, Option<String>>(4)?,
+                        "verification_status": r.get::<_, String>(5)?,
+                        "original_source_url": r.get::<_, Option<String>>(6)?,
+                        "duplicate_of": r.get::<_, Option<i64>>(7)?,
+                        "review_status": r.get::<_, String>(8)?
+                    }))
+                },
+            )
+            .optional()?;
+        Ok(row.unwrap_or_else(|| serde_json::json!({
+            "lead_id": lead_id,
+            "employment_type": null,
+            "location_scope": null,
+            "expiry_date": null,
+            "last_checked_at": null,
+            "verification_status": "unverified",
+            "original_source_url": null,
+            "duplicate_of": null,
+            "review_status": "active"
+        })))
+    }
+
+    pub fn set_opportunity_metadata(
+        &self,
+        lead_id: i64,
+        employment_type: Option<&str>,
+        location_scope: Option<&str>,
+        expiry_date: Option<&str>,
+        verification_status: &str,
+        original_source_url: Option<&str>,
+    ) -> Result<(), rusqlite::Error> {
+        let now = chrono::Utc::now().naive_utc().to_string();
+        self.conn().execute(
+            "INSERT INTO opportunity_metadata
+                (lead_id, employment_type, location_scope, expiry_date, last_checked_at,
+                 verification_status, original_source_url)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(lead_id) DO UPDATE SET
+                employment_type=excluded.employment_type,
+                location_scope=excluded.location_scope,
+                expiry_date=excluded.expiry_date,
+                last_checked_at=excluded.last_checked_at,
+                verification_status=excluded.verification_status,
+                original_source_url=excluded.original_source_url",
+            params![
+                lead_id,
+                employment_type,
+                location_scope,
+                expiry_date,
+                now,
+                verification_status,
+                original_source_url,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn detect_duplicates(&self) -> Result<usize, rusqlite::Error> {
+        let leads = self.list_leads(None, None, None, 1000)?;
+        let mut stored = 0usize;
+        let conn = self.conn();
+        for (index, lead) in leads.iter().enumerate() {
+            for other in leads.iter().skip(index + 1) {
+                let score = crate::hunt::opportunity_duplicate_score(lead, other);
+                if score >= 0.70 {
+                    let (low, high) = if lead.id < other.id {
+                        (lead.id, other.id)
+                    } else {
+                        (other.id, lead.id)
+                    };
+                    let changed = conn.execute(
+                        "INSERT INTO opportunity_duplicates
+                            (lead_id, duplicate_lead_id, similarity)
+                         VALUES (?1, ?2, ?3)
+                         ON CONFLICT(lead_id, duplicate_lead_id) DO UPDATE SET
+                            similarity=excluded.similarity",
+                        params![low, high, score],
+                    )?;
+                    stored += changed as usize;
+                }
+            }
+        }
+        Ok(stored)
+    }
+
+    pub fn list_duplicates(&self) -> Result<Vec<serde_json::Value>, rusqlite::Error> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT d.id, d.lead_id, d.duplicate_lead_id, d.similarity, d.review_status,
+                    d.created_at, a.title, b.title
+             FROM opportunity_duplicates d
+             JOIN leads a ON a.id = d.lead_id
+             JOIN leads b ON b.id = d.duplicate_lead_id
+             ORDER BY d.similarity DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, i64>(0)?,
+                "lead_id": r.get::<_, i64>(1)?,
+                "duplicate_lead_id": r.get::<_, i64>(2)?,
+                "similarity": r.get::<_, f64>(3)?,
+                "review_status": r.get::<_, String>(4)?,
+                "created_at": r.get::<_, String>(5)?,
+                "lead_title": r.get::<_, String>(6)?,
+                "duplicate_title": r.get::<_, String>(7)?,
+            }))
+        })?;
+        rows.collect()
     }
 
     pub fn update_application(

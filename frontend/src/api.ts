@@ -8,12 +8,14 @@ import type {
   ContractRow,
   KeywordSetting,
   Lead,
+  MatchExplanation,
   NewApplication,
   NewClient,
   NewContract,
   NewLead,
   OutreachDraft,
   Profile,
+  OpportunityMetadata,
   Resume,
   ScrapeResponse,
   Stats,
@@ -123,6 +125,29 @@ export const api = {
   importLeadUrl: (url: string) =>
     request<ApiMessage>("/leads/import", { method: "POST", body: JSON.stringify({ url }) }),
   rescoreLeads: () => request<{ message: string; updated: number }>("/leads/rescore", { method: "POST" }),
+  leadMatch: (id: number) => request<MatchExplanation>(`/leads/${id}/match`),
+  getOpportunityMetadata: (id: number) =>
+    request<OpportunityMetadata>(`/leads/${id}/metadata`),
+  updateOpportunityMetadata: (
+    id: number,
+    metadata: Partial<OpportunityMetadata>,
+  ) => request<ApiMessage>(`/leads/${id}/metadata`, {
+    method: "PUT",
+    body: JSON.stringify(metadata),
+  }),
+  detectDuplicates: () =>
+    request<{ stored: number; message: string }>("/leads/duplicates/detect", { method: "POST" }),
+  listDuplicates: () =>
+    request<Array<{
+      id: number;
+      lead_id: number;
+      duplicate_lead_id: number;
+      similarity: number;
+      review_status: string;
+      created_at: string;
+      lead_title: string;
+      duplicate_title: string;
+    }>>("/leads/duplicates"),
   leadOutreach: (id: number) => request<OutreachDraft[]>(`/leads/${id}/outreach`),
 
   queuedLeads: () => request<Lead[]>("/leads/queue"),

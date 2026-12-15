@@ -36,6 +36,10 @@ pub fn router(db: Db) -> Router {
         .route("/leads/:id/notes", patch(update_notes))
         .route("/leads/:id/outreach", get(lead_outreach))
         .route("/leads/:id/apply", get(lead_apply_kit))
+        .route("/leads/:id/match", get(lead_match))
+        .route("/leads/:id/metadata", get(get_opportunity_metadata).put(update_opportunity_metadata))
+        .route("/leads/duplicates", get(list_opportunity_duplicates))
+        .route("/leads/duplicates/detect", post(detect_opportunity_duplicates))
         .route("/leads/:id/to-client", post(to_client))
         .route("/clients", get(list_clients).post(add_client))
         .route("/clients/:id", get(get_client).put(update_client).delete(remove_client))
@@ -241,6 +245,15 @@ pub struct LeadQuery {
     pub limit: Option<i64>,
 }
 
+#[derive(Deserialize)]
+pub struct OpportunityMetadataRequest {
+    pub employment_type: Option<String>,
+    pub location_scope: Option<String>,
+    pub expiry_date: Option<String>,
+    pub verification_status: Option<String>,
+    pub original_source_url: Option<String>,
+}
+
 async fn list_leads(
     Extension(db): Extension<Db>,
     Query(q): Query<LeadQuery>,
@@ -264,6 +277,71 @@ async fn get_lead(
         .map_err(rusqlite_err)?
         .map(Json)
         .ok_or((axum::http::StatusCode::NOT_FOUND, "lead not found".into()))
+}
+
+async fn lead_match(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+) -> Result<Json<hunt::MatchExplanation>, (StatusCode, String)> {
+    let lead = db
+        .get_lead(id)
+        .map_err(rusqlite_err)?
+        .ok_or((StatusCode::NOT_FOUND, "lead not found".into()))?;
+    let profile = hunt::Profile::from_db(&db);
+    Ok(Json(hunt::explain_match(&lead, &profile)))
+}
+
+async fn get_opportunity_metadata(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if db.get_lead(id).map_err(rusqlite_err)?.is_none() {
+        return Err((StatusCode::NOT_FOUND, "lead not found".into()));
+    }
+    db.get_opportunity_metadata(id).map(Json).map_err(rusqlite_err)
+}
+
+async fn update_opportunity_metadata(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+    Json(request): Json<OpportunityMetadataRequest>,
+) -> Result<Json<ApiMessage>, (StatusCode, String)> {
+    if db.get_lead(id).map_err(rusqlite_err)?.is_none() {
+        return Err((StatusCode::NOT_FOUND, "lead not found".into()));
+    }
+    let allowed = ["unverified", "source_verified", "needs_review", "active", "expired"];
+    let verification = request.verification_status.as_deref().unwrap_or("unverified");
+    if !allowed.contains(&verification) {
+        return Err((StatusCode::BAD_REQUEST, "invalid verification_status".into()));
+    }
+    db.set_opportunity_metadata(
+        id,
+        request.employment_type.as_deref(),
+        request.location_scope.as_deref(),
+        request.expiry_date.as_deref(),
+        verification,
+        request.original_source_url.as_deref(),
+    )
+    .map_err(rusqlite_err)?;
+    Ok(Json(ApiMessage {
+        message: "opportunity metadata updated".into(),
+    }))
+}
+
+async fn detect_opportunity_duplicates(
+    Extension(db): Extension<Db>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let stored = db.detect_duplicates().map_err(rusqlite_err)?;
+    Ok(Json(serde_json::json!({
+        "stored": stored,
+        "message": "duplicate review candidates detected"
+    })))
+}
+
+async fn list_opportunity_duplicates(
+    Extension(db): Extension<Db>,
+) -> Result<Json<Vec<serde_json::Value>>, (StatusCode, String)> {
+    db.list_duplicates().map(Json).map_err(rusqlite_err)
 }
 
 /// Generate personalized outreach drafts (proposal / message / email) for a lead

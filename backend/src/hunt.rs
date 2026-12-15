@@ -388,6 +388,108 @@ pub fn structure_resume_text(text: &str) -> serde_json::Value {
     })
 }
 
+/// Compare two opportunities with normalized title/company/description tokens.
+/// The result is informational and never causes automatic deletion.
+pub fn opportunity_duplicate_score(a: &Lead, b: &Lead) -> f64 {
+    fn normalized_tokens(value: &str) -> std::collections::HashSet<String> {
+        value
+            .to_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|token| token.len() >= 3)
+            .map(str::to_string)
+            .collect()
+    }
+
+    let title_a = normalized_tokens(&a.title);
+    let title_b = normalized_tokens(&b.title);
+    let description_a = normalized_tokens(&a.description);
+    let description_b = normalized_tokens(&b.description);
+
+    let title_overlap = if title_a.is_empty() || title_b.is_empty() {
+        0.0
+    } else {
+        title_a.intersection(&title_b).count() as f64
+            / title_a.union(&title_b).count().max(1) as f64
+    };
+    let description_overlap = if description_a.is_empty() || description_b.is_empty() {
+        0.0
+    } else {
+        description_a.intersection(&description_b).count() as f64
+            / description_a.union(&description_b).count().max(1) as f64
+    };
+    let same_url = !a.url.is_empty()
+        && a.url.eq_ignore_ascii_case(&b.url);
+    let same_company = match (&a.client_name, &b.client_name) {
+        (Some(a), Some(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
+        _ => false,
+    };
+
+    let mut score = title_overlap * 0.45 + description_overlap * 0.35;
+    if same_url {
+        score += 0.35;
+    }
+    if same_company {
+        score += 0.10;
+    }
+    score.clamp(0.0, 1.0)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MatchExplanation {
+    pub score: i64,
+    pub matched_skills: Vec<String>,
+    pub missing_skills: Vec<String>,
+    pub location_match: bool,
+    pub recency_match: bool,
+}
+
+pub fn explain_match(lead: &Lead, profile: &Profile) -> MatchExplanation {
+    let text = format!(
+        "{} {} {}",
+        lead.title,
+        lead.description,
+        lead.technologies.as_deref().unwrap_or("")
+    )
+    .to_lowercase();
+    let mut matched = Vec::new();
+    let mut missing = Vec::new();
+    for skill in &profile.skills {
+        let normalized = skill.trim().to_lowercase();
+        if normalized.is_empty() {
+            continue;
+        }
+        if text.contains(&normalized) || skill_substring(&normalized, &text) {
+            matched.push(skill.trim().to_string());
+        } else {
+            missing.push(skill.trim().to_string());
+        }
+    }
+    let location_match = lead
+        .location
+        .as_deref()
+        .map(|location| {
+            location.to_lowercase().contains("remote")
+                || profile
+                    .location
+                    .as_deref()
+                    .map(|preferred| location.to_lowercase().contains(&preferred.to_lowercase()))
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    let recency_match = lead
+        .posted_date
+        .as_deref()
+        .map(posted_recently)
+        .unwrap_or(false);
+    MatchExplanation {
+        score: score_lead_against_profile(0, lead, profile),
+        matched_skills: matched,
+        missing_skills: missing,
+        location_match,
+        recency_match,
+    }
+}
+
 // LinkedIn OAuth handling
 
 /// Returns the LinkedIn OAuth "Log in with LinkedIn" authorization URL.
@@ -712,5 +814,45 @@ mod tests {
         let result = extract_resume_text("text/plain", "resume.txt", b"plain text");
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("PDF or DOCX"));
+    }
+
+    #[test]
+    fn duplicate_score_flags_same_listing_and_not_unrelated_listing() {
+        let first = lead();
+        let duplicate = Lead {
+            id: 2,
+            title: "Senior React Engineer".into(),
+            description: "Build front-end features with React and TypeScript.".into(),
+            url: first.url.clone(),
+            client_name: Some("Acme".into()),
+            ..first.clone()
+        };
+        assert!(opportunity_duplicate_score(&first, &duplicate) >= 0.70);
+
+        let unrelated = Lead {
+            id: 3,
+            title: "Accountant".into(),
+            description: "Prepare tax returns and bookkeeping reports.".into(),
+            url: "https://example.com/accountant".into(),
+            client_name: Some("Finance Co".into()),
+            ..lead()
+        };
+        assert!(opportunity_duplicate_score(&first, &unrelated) < 0.70);
+    }
+
+    #[test]
+    fn explain_match_returns_matched_and_missing_skills() {
+        let explanation = explain_match(
+            &Lead {
+                title: "React and Django Developer".into(),
+                description: "Build React interfaces and Django APIs.".into(),
+                technologies: Some("React, Django".into()),
+                ..lead()
+            },
+            &profile(),
+        );
+        assert!(explanation.matched_skills.iter().any(|skill| skill == "React"));
+        assert!(explanation.missing_skills.iter().any(|skill| skill == "Rust"));
+        assert!(explanation.score >= 0);
     }
 }

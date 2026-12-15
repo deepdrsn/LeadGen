@@ -230,6 +230,26 @@ export interface Resume {
   created_at: string;
 }
 
+export interface MatchExplanation {
+  score: number;
+  matched_skills: string[];
+  missing_skills: string[];
+  location_match: boolean;
+  recency_match: boolean;
+}
+
+export interface OpportunityMetadata {
+  lead_id: number;
+  employment_type: string | null;
+  location_scope: string | null;
+  expiry_date: string | null;
+  last_checked_at: string | null;
+  verification_status: string;
+  original_source_url: string | null;
+  duplicate_of: number | null;
+  review_status: string;
+}
+
 export interface OutreachDraft {
   medium: string;
   subject: string | null;

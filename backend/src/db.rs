@@ -173,6 +173,15 @@ impl Db {
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY(username) REFERENCES users(username) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_username ON sessions(username);
+
             INSERT OR IGNORE INTO settings (key, value)
             VALUES ('keywords', 'web development, react, rust, python, blockchain, solidity'),
                    ('sources', 'upwork,freelancer,fiverr,indeed,remotive,weworkremotely,remoteok'),
@@ -186,6 +195,16 @@ impl Db {
     }
 
     fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+        let user_cols: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('users')")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !user_cols.iter().any(|c| c == "role") {
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'",
+                [],
+            )?;
+        }
         let cols: Vec<String> = conn
             .prepare("SELECT name FROM pragma_table_info('contracts')")?
             .query_map([], |r| r.get(0))?
@@ -214,9 +233,58 @@ impl Db {
     pub fn register_user(&self, username: &str, password_hash: &str) -> Result<(), rusqlite::Error> {
         let conn = self.conn();
         conn.execute(
-            "INSERT INTO users (username, password_hash) VALUES (?1, ?2)",
+            "INSERT INTO users (username, password_hash, role) VALUES (?1, ?2, 'user')",
             params![username, password_hash],
         )?;
+        Ok(())
+    }
+
+    pub fn user_role(&self, username: &str) -> Option<String> {
+        self.conn()
+            .query_row(
+                "SELECT role FROM users WHERE username = ?1",
+                params![username],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn create_session_record(
+        &self,
+        token: &str,
+        username: &str,
+        created_at: i64,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn().execute(
+            "INSERT INTO sessions (token, username, created_at) VALUES (?1, ?2, ?3)",
+            params![token, username, created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn session_username(&self, token: &str) -> Option<(String, i64)> {
+        self.conn()
+            .query_row(
+                "SELECT username, created_at FROM sessions WHERE token = ?1",
+                params![token],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn revoke_session_record(&self, token: &str) -> Result<(), rusqlite::Error> {
+        self.conn()
+            .execute("DELETE FROM sessions WHERE token = ?1", params![token])?;
+        Ok(())
+    }
+
+    pub fn purge_expired_sessions(&self, cutoff: i64) -> Result<(), rusqlite::Error> {
+        self.conn()
+            .execute("DELETE FROM sessions WHERE created_at < ?1", params![cutoff])?;
         Ok(())
     }
 

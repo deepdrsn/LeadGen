@@ -54,7 +54,7 @@ pub fn router(db: Db) -> Router {
         .route("/settings/linkedin", get(get_linkedin_settings).put(put_linkedin_settings))
         .route("/settings/auto-update", get(get_auto_update_settings).put(put_auto_update_settings))
         .route("/scrape", post(scrape))
-        .layer(middleware::from_fn(auth_middleware));
+        .layer(middleware::from_fn_with_state(db.clone(), auth_middleware));
 
     public.merge(protected).with_state(db)
 }
@@ -63,7 +63,7 @@ pub fn router(db: Db) -> Router {
 /// and the public routes are let through. For valid tokens, resolve the
 /// authenticated user's username and inject their isolated data `Db` into the
 /// request so downstream handlers operate only on that user's data.
-async fn auth_middleware(req: Request, next: Next) -> Response {
+async fn auth_middleware(State(db): State<Db>, req: Request, next: Next) -> Response {
     let method = req.method().clone();
     if method == axum::http::Method::OPTIONS {
         return next.run(req).await;
@@ -73,7 +73,7 @@ async fn auth_middleware(req: Request, next: Next) -> Response {
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .and_then(auth::username_for_token);
+        .and_then(|token| auth::username_for_token(&db, token));
     match username {
         Some(username) => {
             let mut req = req;
@@ -140,11 +140,13 @@ async fn register(
     // Create this user's isolated data database (full schema + default settings).
     db.create_user_data(&username)
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "failed to initialize account data".into()))?;
-    let token = auth::create_session(&username);
+    let token = auth::create_session(&db, &username)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::json!({
         "message": "account created",
         "token": token,
         "username": username,
+        "role": "user",
     })))
 }
 
@@ -165,14 +167,17 @@ async fn login(
     let stored = db.user_password_hash(username);
     match stored {
         Some(hash) if auth::verify_password(&req.password, &hash) => {
-            let token = auth::create_session(username);
-            Ok(Json(serde_json::json!({ "token": token, "username": username })))
+            let token = auth::create_session(&db, username)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            let role = db.user_role(username).unwrap_or_else(|| "user".to_string());
+            Ok(Json(serde_json::json!({ "token": token, "username": username, "role": role })))
         }
         _ => Err((StatusCode::UNAUTHORIZED, "invalid username or password".into())),
     }
 }
 
 async fn auth_status(
+    State(db): State<Db>,
     req: Request,
 ) -> Json<serde_json::Value> {
     let authenticated = req
@@ -180,21 +185,25 @@ async fn auth_status(
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .and_then(auth::username_for_token);
+        .and_then(|token| auth::username_for_token(&db, token));
+    let role = authenticated
+        .as_deref()
+        .and_then(|username| db.user_role(username));
     Json(serde_json::json!({
         "authenticated": authenticated.is_some(),
         "username": authenticated,
+        "role": role,
     }))
 }
 
-async fn logout(req: Request) -> Response {
+async fn logout(State(db): State<Db>, req: Request) -> Response {
     if let Some(tok) = req
         .headers()
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
     {
-        auth::revoke_session(tok);
+        auth::revoke_session(&db, tok);
     }
     (StatusCode::OK, "logged out").into_response()
 }

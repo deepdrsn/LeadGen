@@ -5,34 +5,25 @@
 //! data lives in an isolated per-user database. Passwords are never stored in
 //! plaintext: they are hashed with PBKDF2-HMAC-SHA256.
 //!
-//! Sessions are kept in memory and bound to the username that logged in, so a
-//! server restart invalidates all tokens (users simply log in again).
+//! Sessions are stored in the central SQLite database and remain valid across
+//! server restarts until their configured expiration time or explicit logout.
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use ring::pbkdf2;
 use ring::rand::{SecureRandom, SystemRandom};
-use std::collections::HashMap;
 use std::num::NonZeroU32;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+
+use crate::db::Db;
 
 const CRED_LEN: usize = 32;
 const ITERATIONS: u32 = 100_000;
-const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60); // 7 days
-
-/// Sessions map: bearer token -> (username, created_at).
-static SESSIONS: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
-
-fn sessions() -> &'static Mutex<HashMap<String, (String, Instant)>> {
-    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
-}
+const SESSION_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
 
 fn random_bytes(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
-    if SystemRandom::new().fill(&mut buf).is_err() {
-        buf.clear();
-        buf.extend(std::iter::repeat_n(0u8, n));
-    }
+    SystemRandom::new()
+        .fill(&mut buf)
+        .expect("secure random number generator unavailable");
     buf
 }
 
@@ -84,26 +75,25 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Create a new session token bound to a logged-in user.
-pub fn create_session(username: &str) -> String {
+/// Create a persistent session token bound to a logged-in user.
+pub fn create_session(db: &Db, username: &str) -> Result<String, String> {
     let token = B64.encode(random_bytes(32));
-    let now = Instant::now();
-    let mut map = sessions().lock().unwrap_or_else(|p| p.into_inner());
-    map.insert(token.clone(), (username.to_string(), now));
-    token
+    let now = chrono::Utc::now().timestamp();
+    db.create_session_record(&token, username, now)
+        .map_err(|e| format!("failed to create session: {e}"))?;
+    Ok(token)
 }
 
 /// If the bearer token is a current valid session, return the username it
 /// belongs to. Expired sessions are lazily evicted.
-pub fn username_for_token(token: &str) -> Option<String> {
-    let mut map = sessions().lock().unwrap_or_else(|p| p.into_inner());
-    let now = Instant::now();
-    match map.get(token) {
-        Some((username, created)) if now.duration_since(*created) <= SESSION_TTL => {
-            Some(username.clone())
-        }
+pub fn username_for_token(db: &Db, token: &str) -> Option<String> {
+    let now = chrono::Utc::now().timestamp();
+    let cutoff = now - SESSION_TTL_SECONDS;
+    let _ = db.purge_expired_sessions(cutoff);
+    match db.session_username(token) {
+        Some((username, created)) if created >= cutoff => Some(username),
         Some(_) => {
-            map.remove(token);
+            let _ = db.revoke_session_record(token);
             None
         }
         None => None,
@@ -111,9 +101,8 @@ pub fn username_for_token(token: &str) -> Option<String> {
 }
 
 /// Invalidate a session (logout).
-pub fn revoke_session(token: &str) {
-    let mut map = sessions().lock().unwrap_or_else(|p| p.into_inner());
-    map.remove(token);
+pub fn revoke_session(db: &Db, token: &str) {
+    let _ = db.revoke_session_record(token);
 }
 
 #[cfg(test)]
@@ -145,16 +134,25 @@ mod tests {
 
     #[test]
     fn sessions_create_and_validate() {
-        let t1 = create_session("alice");
-        let t2 = create_session("bob");
-        assert!(username_for_token(&t1).is_some());
-        assert!(username_for_token(&t2).is_some());
-        assert!(username_for_token("bogus-token").is_none());
+        let path = std::env::temp_dir().join(format!(
+            "leadgen-auth-test-{}-{}.db",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let db = Db::new(path.to_str().unwrap()).unwrap();
+        db.register_user("alice", "$hash").unwrap();
+        db.register_user("bob", "$hash").unwrap();
+        let t1 = create_session(&db, "alice").unwrap();
+        let t2 = create_session(&db, "bob").unwrap();
+        assert!(username_for_token(&db, &t1).is_some());
+        assert!(username_for_token(&db, &t2).is_some());
+        assert!(username_for_token(&db, "bogus-token").is_none());
         // Session is bound to the user who logged in.
-        assert_eq!(username_for_token(&t1).as_deref(), Some("alice"));
-        assert_eq!(username_for_token(&t2).as_deref(), Some("bob"));
-        revoke_session(&t1);
-        assert!(username_for_token(&t1).is_none());
-        assert!(username_for_token(&t2).is_some());
+        assert_eq!(username_for_token(&db, &t1).as_deref(), Some("alice"));
+        assert_eq!(username_for_token(&db, &t2).as_deref(), Some("bob"));
+        revoke_session(&db, &t1);
+        assert!(username_for_token(&db, &t1).is_none());
+        assert!(username_for_token(&db, &t2).is_some());
+        let _ = std::fs::remove_file(path);
     }
 }

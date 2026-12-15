@@ -38,6 +38,9 @@ const EMPTY_STATS: Stats = {
   hired: 0,
   by_source: [],
   top_technologies: [],
+  due_applications: 0,
+  status_distribution: [],
+  application_trend: [],
 };
 
 const EMPTY_PROFILE: Profile = {

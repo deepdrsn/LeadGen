@@ -115,6 +115,21 @@ pub struct Stats {
     pub hired: i64,
     pub by_source: Vec<SourceCount>,
     pub top_technologies: Vec<TechCount>,
+    pub due_applications: i64,
+    pub status_distribution: Vec<ApplicationStatusCount>,
+    pub application_trend: Vec<ApplicationTrend>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplicationStatusCount {
+    pub status: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplicationTrend {
+    pub date: String,
+    pub count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -131,6 +131,9 @@ export interface Stats {
   hired: number;
   by_source: { source: string; count: number }[];
   top_technologies: { tech: string; count: number }[];
+  due_applications: number;
+  status_distribution: { status: string; count: number }[];
+  application_trend: { date: string; count: number }[];
 }
 
 export interface ScrapeResponse {

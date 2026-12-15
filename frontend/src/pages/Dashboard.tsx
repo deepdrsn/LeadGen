@@ -124,6 +124,12 @@ export default function Dashboard() {
             sub={`${stats.interviewed} interviewed`}
             icon={<Icon name="user" className="text-green-500" />}
           />
+          <StatCard
+            label="Due for follow-up"
+            value={stats.due_applications}
+            sub={stats.due_applications > 0 ? "Action needed" : "All caught up"}
+            icon={<Icon name="send" className="text-slate-400" />}
+          />
         </div>
 
         {/* Recent activity section */}

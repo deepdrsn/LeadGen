@@ -7,7 +7,7 @@ use axum::extract::{Extension, Multipart, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 
@@ -62,7 +62,13 @@ pub fn router(db: Db) -> Router {
         .route("/scrape", post(scrape))
         .layer(middleware::from_fn_with_state(db.clone(), auth_middleware));
 
-    public.merge(protected).with_state(db)
+    let admin = Router::new()
+        .route("/admin/users", get(list_admin_users))
+        .route("/admin/users/:username/role", put(update_admin_role))
+        .route("/admin/users/:username", axum::routing::delete(delete_admin_user))
+        .layer(middleware::from_fn_with_state(db.clone(), admin_middleware));
+
+    public.merge(protected).merge(admin).with_state(db)
 }
 
 /// Reject requests that do not carry a valid bearer token. Preflight (CORS)
@@ -87,6 +93,23 @@ async fn auth_middleware(State(db): State<Db>, req: Request, next: Next) -> Resp
             next.run(req).await
         }
         None => (StatusCode::UNAUTHORIZED, "unauthorized".to_string()).into_response(),
+    }
+}
+
+async fn admin_middleware(State(db): State<Db>, req: Request, next: Next) -> Response {
+    let username = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .and_then(|token| auth::username_for_token(&db, token));
+    match username {
+        Some(username) if db.user_role(&username).as_deref() == Some("admin") => {
+            let mut req = req;
+            req.extensions_mut().insert(db);
+            next.run(req).await
+        }
+        _ => (StatusCode::FORBIDDEN, "administrator access required".to_string()).into_response(),
     }
 }
 
@@ -162,6 +185,11 @@ pub struct LoginRequest {
     pub password: String,
 }
 
+#[derive(Deserialize)]
+pub struct AdminRoleRequest {
+    pub role: String,
+}
+
 async fn login(
     State(db): State<Db>,
     Json(req): Json<LoginRequest>,
@@ -214,6 +242,48 @@ async fn logout(State(db): State<Db>, req: Request) -> Response {
     (StatusCode::OK, "logged out").into_response()
 }
 
+async fn list_admin_users(
+    State(db): State<Db>,
+) -> Result<Json<Vec<serde_json::Value>>, (StatusCode, String)> {
+    db.list_users_with_roles().map(Json).map_err(rusqlite_err)
+}
+
+async fn update_admin_role(
+    State(db): State<Db>,
+    Path(username): Path<String>,
+    Json(request): Json<AdminRoleRequest>,
+) -> Result<Json<ApiMessage>, (StatusCode, String)> {
+    if request.role != "user" && request.role != "admin" {
+        return Err((StatusCode::BAD_REQUEST, "role must be user or admin".into()));
+    }
+    if db
+        .set_user_role(&username, &request.role)
+        .map_err(rusqlite_err)?
+    {
+        Ok(Json(ApiMessage {
+            message: "user role updated".into(),
+        }))
+    } else {
+        Err((StatusCode::NOT_FOUND, "user not found".into()))
+    }
+}
+
+async fn delete_admin_user(
+    State(db): State<Db>,
+    Path(username): Path<String>,
+) -> Result<Json<ApiMessage>, (StatusCode, String)> {
+    if db
+        .delete_user_account(&username)
+        .map_err(rusqlite_err)?
+    {
+        Ok(Json(ApiMessage {
+            message: "user deleted".into(),
+        }))
+    } else {
+        Err((StatusCode::NOT_FOUND, "user not found".into()))
+    }
+}
+
 async fn health() -> &'static str {
     "ok"
 }
@@ -233,6 +303,9 @@ async fn stats(Extension(db): Extension<Db>) -> Json<Stats> {
             hired: 0,
             by_source: vec![],
             top_technologies: vec![],
+            due_applications: 0,
+            status_distribution: vec![],
+            application_trend: vec![],
         }
     }))
 }

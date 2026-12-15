@@ -285,6 +285,45 @@ impl Db {
             .flatten()
     }
 
+    pub fn list_users_with_roles(&self) -> Result<Vec<serde_json::Value>, rusqlite::Error> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT username, role, created_at FROM users ORDER BY username ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(serde_json::json!({
+                "username": r.get::<_, String>(0)?,
+                "role": r.get::<_, String>(1)?,
+                "created_at": r.get::<_, String>(2)?,
+            }))
+        })?;
+        rows.collect()
+    }
+
+    pub fn set_user_role(
+        &self,
+        username: &str,
+        role: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn().execute(
+            "UPDATE users SET role = ?1 WHERE username = ?2",
+            params![role, username],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_user_account(&self, username: &str) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn().execute(
+            "DELETE FROM users WHERE username = ?1",
+            params![username],
+        )?;
+        if changed > 0 {
+            let path = user_db_path(username);
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(changed > 0)
+    }
+
     pub fn create_session_record(
         &self,
         token: &str,
@@ -1260,6 +1299,37 @@ impl Db {
             v.truncate(10);
             v
         };
+        let due_applications = self
+            .list_applications_due()?
+            .len() as i64;
+        let status_distribution: Vec<ApplicationStatusCount> = {
+            let mut stmt = conn.prepare(
+                "SELECT status, COUNT(*) FROM applications GROUP BY status ORDER BY COUNT(*) DESC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(ApplicationStatusCount {
+                    status: r.get(0)?,
+                    count: r.get(1)?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let application_trend: Vec<ApplicationTrend> = {
+            let mut stmt = conn.prepare(
+                "SELECT substr(created_at, 1, 10) AS date, COUNT(*) AS count
+                 FROM applications
+                 WHERE created_at >= datetime('now', '-30 days')
+                 GROUP BY substr(created_at, 1, 10)
+                 ORDER BY date ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(ApplicationTrend {
+                    date: r.get(0)?,
+                    count: r.get(1)?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
         Ok(Stats {
             total_leads: counts.0,
             new_leads: counts.1,
@@ -1273,6 +1343,9 @@ impl Db {
             hired: counts.9,
             by_source,
             top_technologies,
+            due_applications,
+            status_distribution,
+            application_trend,
         })
     }
 }

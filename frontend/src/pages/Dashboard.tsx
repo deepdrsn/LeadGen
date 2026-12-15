@@ -1,14 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import type { Profile, Stats } from "../types";
+import type { Stats } from "../types";
 import StatCard from "../components/StatCard";
 import Spinner from "../components/Spinner";
-import EmptyState from "../components/EmptyState";
 import Button from "../components/Button";
-import { Badge, statusTone } from "../components/Badge";
 import { Icon } from "../components/Icon";
-import { AskPratikCard } from "../components/AskPratik";
 import { useToast } from "../components/Toast";
 import { useSession } from "../session";
 
@@ -19,21 +15,8 @@ function timeOfDayGreeting() {
   return "Good evening";
 }
 
-function todayLabel() {
-  return new Date().toLocaleDateString(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  });
-}
-
-function withProtocol(url: string | null | undefined): string | null {
-  if (!url || !url.startsWith("http")) return null;
-  return url;
-}
-
 export default function Dashboard() {
-  const { username, user } = useSession();
+  const { username } = useSession();
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
   const { notify } = useToast();
@@ -95,7 +78,6 @@ export default function Dashboard() {
               value={stats.total_leads}
               sub={stats.new_leads > 0 ? `New: ${stats.new_leads}` : ""}
               icon={<Icon name="inbox" className="text-green-500" />}
-              variant="green"
             />
           ) : (
             <StatCard
@@ -112,7 +94,6 @@ export default function Dashboard() {
               value={stats.total_clients}
               sub={stats.active_clients > 0 ? `Active: ${stats.active_clients}` : ""}
               icon={<Icon name="users" className="text-green-500" />}
-              variant="green"
             />
           ) : (
             <StatCard
@@ -128,7 +109,6 @@ export default function Dashboard() {
               label="Contracts"
               value={stats.total_contracts}
               icon={<Icon name="contracts" className="text-green-500" />}
-              variant="green"
             />
           ) : (
             <StatCard
@@ -138,31 +118,11 @@ export default function Dashboard() {
             />
           )}
 
-          {/* Applications due */}
-          {stats.due_applications > 0 ? (
-            <StatCard
-              label="Due Applications"
-              value={stats.due_applications}
-              sub="Need follow-up"
-              icon={<Icon name="send" className="text-green-500" />}
-              variant="sunglow"
-            />
-          ) : (
-            <StatCard
-              label="Due Applications"
-              value={0}
-              sub="All caught up"
-              icon={<Icon name="send" className="text-slate-400" />}
-            />
-          )}
-
-          {/* Profile card */}
           <StatCard
-            label="Profile"
-            value={user?.name ? user.name : "—"}
-            sub={user?.rate ? `Rate: ${user.rate}/hr` : ""}
+            label="Applications"
+            value={stats.total_applications}
+            sub={`${stats.interviewed} interviewed`}
             icon={<Icon name="user" className="text-green-500" />}
-            variant="pro"
           />
         </div>
 

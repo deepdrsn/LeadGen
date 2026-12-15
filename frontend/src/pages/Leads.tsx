@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import { LEAD_STATUSES, SOURCES, type Lead, type NewLead, type OutreachDraft } from "../types";
-import { joinTags, timeAgo } from "../lib/format";
+import { LEAD_STATUSES, SOURCES, type Lead } from "../types";
 import { Badge, displayLabel, statusTone } from "../components/Badge";
 import ScorePill from "../components/ScorePill";
 import Button from "../components/Button";
@@ -19,21 +18,6 @@ interface Filters {
 
 const initialFilters: Filters = { q: "", status: "", source: "" };
 
-const emptyLead: NewLead = {
-  source: "manual",
-  title: "",
-  description: "",
-  url: "",
-  budget: null,
-  budget_min: null,
-  budget_max: null,
-  currency: null,
-  location: null,
-  technologies: null,
-  client_name: null,
-  posted_date: null,
-};
-
 export default function Leads() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [filters, setFilters] = useState<Filters>(initialFilters);
@@ -45,7 +29,11 @@ export default function Leads() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const l = await api.listLeads(filters.q, filters.status, filters.source);
+      const l = await api.listLeads({
+        q: filters.q || undefined,
+        status: filters.status || undefined,
+        source: filters.source || undefined,
+      });
       setLeads(l);
     } catch (e) {
       notify(e instanceof Error ? e.message : "Failed to load leads", "error");
@@ -58,36 +46,6 @@ export default function Leads() {
     void load();
   }, [load]);
 
-  const changeStatus = async (lead: Lead, status: string) => {
-    try {
-      await api.updateLeadStatus(lead.id, status);
-      notify(`Lead status updated to ${status}`);
-      void load();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "Update failed", "error");
-    }
-  };
-
-  const rescore = async (lead: Lead) => {
-    try {
-      await api.rescoreLead(lead.id);
-      notify("Lead rescored");
-      void load();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "Rescore failed", "error");
-    }
-  };
-
-  const importUrl = async (url: string) => {
-    try {
-      await api.importLeadUrl(url);
-      notify("Lead imported");
-      void load();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "Import failed", "error");
-    }
-  };
-
   const deleteLead = async (id: number) => {
     try {
       await api.deleteLead(id);
@@ -97,16 +55,6 @@ export default function Leads() {
       notify(e instanceof Error ? e.message : "Delete failed", "error");
     }
   };
-
-  const emptyState = (
-    <div>
-      <Icon name="inbox" className="h-12 w-12 text-slate-400 mb-4" />
-      <h3 className="text-xl font-bold text-slate-900">No leads yet</h3>
-      <p className="text-sm text-slate-500">
-        Start by running a scrape on the Discover page, or import a job URL.
-      </p>
-    </div>
-  );
 
   return (
     <div className="bg-white-lilac min-h-screen p-6 lg:p-8">
@@ -279,9 +227,7 @@ export default function Leads() {
               <label className="block text-sm font-medium text-slate-700">Title</label>
               <input
                 value={editing.title}
-                onChange={(e) => {
-                  // Handle edit
-                }}
+                readOnly
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
                 placeholder="Lead title"
               />
@@ -291,6 +237,8 @@ export default function Leads() {
               <textarea
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
                 rows={3}
+                value={editing.description}
+                readOnly
                 placeholder="Description"
               ></textarea>
             </div>
@@ -298,7 +246,7 @@ export default function Leads() {
               <label className="block text-sm font-medium text-slate-700">URL</label>
               <input
                 value={editing.url}
-                onChange={(e) => {}}
+                readOnly
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
                 placeholder="https://..."
               />

@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import type { Application, ApplyKit, AutoUpdateSettings, Lead } from "../types";
-import { timeAgo } from "../lib/format";
+import type { Lead } from "../types";
 import { Badge, displayLabel, statusTone } from "../components/Badge";
 import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 import EmptyState from "../components/EmptyState";
-import Modal from "../components/Modal";
 import ScorePill from "../components/ScorePill";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
@@ -115,7 +113,7 @@ export default function Discover() {
             />
 
             <div className="mt-3 flex gap-2">
-              {SOURCE_LABEL.keys().map((src) => (
+              {Object.keys(SOURCE_LABEL).map((src) => (
                 <Button
                   key={src}
                   variant="secondary"

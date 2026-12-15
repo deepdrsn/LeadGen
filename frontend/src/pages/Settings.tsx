@@ -14,12 +14,11 @@ export default function Settings() {
   const [savingKeywords, setSavingKeywords] = useState(false);
   const [savingSources, setSavingSources] = useState(false);
   const { notify } = useToast();
-  const { username } = useSession();
 
   const saveKeywords = async () => {
     setSavingKeywords(true);
     try {
-      await api.updateSettings({ keywords: keywordsText });
+      await api.saveKeywords(keywordsText.split(",").map((value) => value.trim()).filter(Boolean));
       notify("Keywords saved");
       setSavingKeywords(false);
     } catch (e) {
@@ -31,7 +30,7 @@ export default function Settings() {
   const saveSources = async () => {
     setSavingSources(true);
     try {
-      await api.updateSettings({ sources });
+      await api.saveSources(sources);
       notify("Sources saved");
       setSavingSources(false);
     } catch (e) {
@@ -45,27 +44,31 @@ export default function Settings() {
 
   useEffect(() => {
     void loadProfile();
+    void loadSettings();
   }, []);
+
+  const loadSettings = async () => {
+    try {
+      const [keywords, sourceSettings] = await Promise.all([
+        api.getKeywords(),
+        api.getSources(),
+      ]);
+      setKeywordsText(keywords.keywords.join(", "));
+      setSources(sourceSettings.keywords);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Failed to load settings", "error");
+    }
+  };
 
   const loadProfile = async () => {
     setLoadingProfile(true);
     try {
-      const p = await api.profile();
+      const p = await api.getProfile();
       setProfile(p);
       setLoadingProfile(false);
     } catch (e) {
       notify(e instanceof Error ? e.message : "Failed to load profile", "error");
       setLoadingProfile(false);
-    }
-  };
-
-  const saveProfile = async (profileData: Partial<Profile>) => {
-    try {
-      await api.updateProfile(profileData);
-      notify("Profile updated");
-      await loadProfile();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "Failed to update profile", "error");
     }
   };
 

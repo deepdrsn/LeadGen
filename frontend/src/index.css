@@ -1,6 +1,4 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
 
 /* ------------------------------------------------------------------ */
 /* Design System Variables                                            */
@@ -30,6 +28,7 @@
   --color-text: #111439;
   --color-border: #ddd;
   --color-muted: #666;
+}
 
 /* Color Palette B: Dashboard/General — White Lilac and Dark Blue */
 @media (prefers-color-scheme: dark) {
@@ -91,34 +90,34 @@ body {
 }
 
 .btn-primary {
-  @apply btn bg-green-600 text-white hover:bg-green-500 focus:ring-green-500/30;
+  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-green-600 text-white hover:bg-green-500 focus:ring-green-500/30;
 }
 
 .btn-secondary {
-  @apply btn bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 focus:ring-slate-500/30;
+  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 focus:ring-slate-500/30;
 }
 
 .btn-ghost {
-  @apply btn text-slate-600 hover:bg-slate-100 focus:ring-slate-500/30;
+  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 text-slate-600 hover:bg-slate-100 focus:ring-slate-500/30;
 }
 
 .btn-gold {
-  @apply btn bg-gold-50 text-gold-700 border border-gold-200 hover:bg-gold-100 focus:ring-gold-500/30;
+  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 focus:ring-amber-500/30;
 }
 
 .btn-sunglow {
-  @apply btn bg-sunglow text-bakers-chocolate hover:bg-sunset-yellow focus:ring-sunglow/30;
+  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-yellow-300 text-amber-950 hover:bg-yellow-400 focus:ring-yellow-300/30;
 }
 
 .btn-danger {
-  @apply btn bg-rose-600 text-white hover:bg-rose-500 focus:ring-rose-500/30;
+  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-rose-600 text-white hover:bg-rose-500 focus:ring-rose-500/30;
 }
 
 /* Button hover enhancements */
 .btn-primary:hover { @apply bg-green-600; }
 .btn-secondary:hover { @apply bg-slate-50; }
-.btn-gold:hover { @apply bg-gold-100; }
-.btn-sunglow:hover { @apply bg-sunglow; }
+.btn-gold:hover { @apply bg-amber-100; }
+.btn-sunglow:hover { @apply bg-yellow-300; }
 
 /* ------------------------------------------------------------------ */
 /* Cards                                                              */
@@ -133,11 +132,11 @@ body {
 }
 
 .card-pro {
-  @apply rounded-xl bg-[var(--color-professional-blue)] text-[var(--color-gold)] border border-gold-200/20 shadow-sm;
+  @apply rounded-xl bg-[var(--color-professional-blue)] text-[var(--color-gold)] border border-amber-200/20 shadow-sm;
 }
 
 .card-sunglow {
-  @apply rounded-xl bg-[var(--color-sunglow)] text-[var(--color-bakers-chocolate)] border border-bakers-chocolate/20 shadow-sm;
+  @apply rounded-xl bg-[var(--color-sunglow)] text-[var(--color-bakers-chocolate)] border border-amber-950/20 shadow-sm;
 }
 
 /* ------------------------------------------------------------------ */
@@ -201,10 +200,10 @@ body {
 /* ------------------------------------------------------------------ */
 
 .badge-primary { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium; }
-.badge-green { @apply badge-primary bg-green-100 text-green-800; }
-.badge-gold { @apply badge-primary bg-gold-100 text-gold-800; }
-.badge-sunglow { @apply badge-primary bg-sunglow text-bakers-chocolate; }
-.badge-chocolate { @apply badge-primary bg-chocolate text-sunglow; }
+.badge-green { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-green-100 text-green-800; }
+.badge-gold { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-800; }
+.badge-sunglow { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-yellow-300 text-amber-950; }
+.badge-chocolate { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-950 text-yellow-300; }
 
 /* ------------------------------------------------------------------ */
 /* Empty state                                                        */
@@ -239,7 +238,7 @@ body {
 /* ------------------------------------------------------------------ */
 
 /* Homepage hero */
-.hero-green { @apply bg-gradient-to-br from-green-600 to-tangerine; text-white; }
+.hero-green { @apply bg-gradient-to-br from-green-600 to-yellow-400 text-white; }
 .hero-green .h1 { @apply text-5xl sm:text-6xl; }
 .hero-green .p { @apply text-lg; }
 

@@ -14,6 +14,7 @@ import type {
   NewLead,
   OutreachDraft,
   Profile,
+  Resume,
   ScrapeResponse,
   Stats,
 } from "./types";
@@ -195,6 +196,33 @@ export const api = {
   getProfile: () => request<Profile>("/profile"),
   saveProfile: (profile: Profile) =>
     request<ApiMessage>("/profile", { method: "PUT", body: JSON.stringify(profile) }),
+
+  listResumes: () => request<Resume[]>("/resumes"),
+  uploadResume: async (file: File): Promise<Resume> => {
+    const form = new FormData();
+    form.append("resume", file);
+    const token = getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const response = await fetch(`${BASE}/resumes`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    if (!response.ok) {
+      let message = `${response.status} ${response.statusText}`;
+      try {
+        const body = await response.json();
+        if (typeof body === "string" && body) message = body;
+      } catch {
+        /* keep fallback message */
+      }
+      throw new Error(message);
+    }
+    return response.json();
+  },
+  deleteResume: (id: number) =>
+    request<ApiMessage>(`/resumes/${id}`, { method: "DELETE" }),
 
   getLinkedinSettings: () =>
     request<{ client_id: string; client_secret_set: boolean; redirect_uri: string }>("/settings/linkedin"),

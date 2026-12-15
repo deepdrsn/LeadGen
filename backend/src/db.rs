@@ -162,6 +162,18 @@ impl Db {
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
+            CREATE TABLE IF NOT EXISTS resumes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                content BLOB NOT NULL,
+                status TEXT NOT NULL DEFAULT 'processing',
+                extracted_text TEXT,
+                extracted_json TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
             CREATE INDEX IF NOT EXISTS idx_app_lead ON applications(lead_id);
 
             -- Multi-user account registry. Each registered user gets their own
@@ -823,6 +835,60 @@ impl Db {
         Ok(out)
     }
 
+    // ---------- Resume files ----------
+
+    pub fn insert_resume(
+        &self,
+        filename: &str,
+        mime_type: &str,
+        content: &[u8],
+        extracted_text: &str,
+        extracted_json: &serde_json::Value,
+    ) -> Result<i64, rusqlite::Error> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO resumes
+                (filename, mime_type, size, content, status, extracted_text, extracted_json)
+             VALUES (?1, ?2, ?3, ?4, 'extracted', ?5, ?6)",
+            params![
+                filename,
+                mime_type,
+                content.len() as i64,
+                content,
+                extracted_text,
+                extracted_json.to_string(),
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_resumes(&self) -> Result<Vec<Resume>, rusqlite::Error> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, filename, mime_type, size, status, extracted_text, extracted_json, created_at
+             FROM resumes ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], resume_from_row)?;
+        rows.collect()
+    }
+
+    pub fn get_resume(&self, id: i64) -> Result<Option<Resume>, rusqlite::Error> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT id, filename, mime_type, size, status, extracted_text, extracted_json, created_at
+             FROM resumes WHERE id = ?1",
+            params![id],
+            resume_from_row,
+        )
+        .optional()
+    }
+
+    pub fn delete_resume(&self, id: i64) -> Result<bool, rusqlite::Error> {
+        let conn = self.conn();
+        let changed = conn.execute("DELETE FROM resumes WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
     pub fn update_application(
         &self,
         id: i64,
@@ -1147,6 +1213,22 @@ fn app_from_row(row: &rusqlite::Row) -> rusqlite::Result<Application> {
     })
 }
 
+fn resume_from_row(row: &rusqlite::Row) -> rusqlite::Result<Resume> {
+    let extracted_json: Option<String> = row.get(6)?;
+    Ok(Resume {
+        id: row.get(0)?,
+        filename: row.get(1)?,
+        mime_type: row.get(2)?,
+        size: row.get(3)?,
+        status: row.get(4)?,
+        extracted_text: row.get(5)?,
+        extracted_json: extracted_json
+            .as_deref()
+            .and_then(|value| serde_json::from_str(value).ok()),
+        created_at: row.get(7)?,
+    })
+}
+
 fn score_lead(l: &NewLead) -> i64 {
     let mut score = 0;
     if l.budget_min.is_some() || l.budget_max.is_some() {
@@ -1352,6 +1434,37 @@ mod tests {
         .unwrap();
         let due_after = db.list_applications_due().unwrap();
         assert!(!due_after.iter().any(|a| a.id == app_id), "hired app should not be due");
+    }
+
+    #[test]
+    fn resume_roundtrip_is_per_user_and_deletes_cleanly() {
+        let db = test_db();
+        let extracted = serde_json::json!({
+            "skills": ["Rust", "React"],
+            "education": [],
+            "experience": [],
+            "certifications": [],
+            "projects": [],
+            "summary": "Software developer",
+            "review_required": true
+        });
+        let id = db
+            .insert_resume(
+                "candidate.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                b"stored-docx-content",
+                "Candidate has Rust and React experience.",
+                &extracted,
+            )
+            .unwrap();
+        let resume = db.get_resume(id).unwrap().unwrap();
+        assert_eq!(resume.filename, "candidate.docx");
+        assert_eq!(
+            resume.extracted_json.unwrap()["skills"][0].as_str(),
+            Some("Rust")
+        );
+        assert!(db.delete_resume(id).unwrap());
+        assert!(db.get_resume(id).unwrap().is_none());
     }
 
     #[test]

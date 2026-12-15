@@ -211,6 +211,25 @@ export interface Profile {
   certifications: string | null;
 }
 
+export interface Resume {
+  id: number;
+  filename: string;
+  mime_type: string;
+  size: number;
+  status: string;
+  extracted_text: string | null;
+  extracted_json: {
+    skills?: string[];
+    education?: string[];
+    experience?: string[];
+    certifications?: string[];
+    projects?: string[];
+    summary?: string;
+    review_required?: boolean;
+  } | null;
+  created_at: string;
+}
+
 export interface OutreachDraft {
   medium: string;
   subject: string | null;

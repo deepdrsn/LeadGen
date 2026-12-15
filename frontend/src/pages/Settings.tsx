@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { SOURCES, type Profile } from "../types";
+import { SOURCES, type Profile, type Resume } from "../types";
 import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 import { Icon } from "../components/Icon";
@@ -41,11 +41,35 @@ export default function Settings() {
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
+  const [resumes, setResumes] = useState<Resume[]>([]);
+  const [uploadingResume, setUploadingResume] = useState(false);
 
   useEffect(() => {
     void loadProfile();
     void loadSettings();
+    void loadResumes();
   }, []);
+
+  const loadResumes = async () => {
+    try {
+      setResumes(await api.listResumes());
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Failed to load resumes", "error");
+    }
+  };
+
+  const uploadResume = async (file: File) => {
+    setUploadingResume(true);
+    try {
+      const resume = await api.uploadResume(file);
+      setResumes((current) => [resume, ...current]);
+      notify("Resume uploaded and extracted for review");
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Resume upload failed", "error");
+    } finally {
+      setUploadingResume(false);
+    }
+  };
 
   const loadSettings = async () => {
     try {
@@ -164,6 +188,77 @@ export default function Settings() {
           >
             Edit Profile
           </Button>
+        </div>
+
+        {/* Resume section */}
+        <div>
+          <h2 className="text-font-bold text-slate-900 mb-3">Resume</h2>
+          <div className="rounded-xl bg-white border border-slate-200 p-6">
+            <input
+              type="file"
+              accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              disabled={uploadingResume}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void uploadResume(file);
+                event.target.value = "";
+              }}
+              className="block w-full text-sm text-slate-600"
+              aria-label="Upload resume"
+            />
+            {resumes.length === 0 ? (
+              <p className="mt-3 text-sm text-slate-500">No resume uploaded.</p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {resumes.map((resume) => (
+                  <div key={resume.id} className="rounded-lg border border-slate-200 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-medium text-slate-900">{resume.filename}</p>
+                        <p className="text-xs text-slate-500">
+                          {Math.ceil(resume.size / 1024)} KB · {resume.status}
+                        </p>
+                      </div>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            await api.deleteResume(resume.id);
+                            setResumes((current) => current.filter((item) => item.id !== resume.id));
+                            notify("Resume deleted");
+                          } catch (e) {
+                            notify(e instanceof Error ? e.message : "Resume delete failed", "error");
+                          }
+                        }}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                    {resume.extracted_json && (
+                      <div className="mt-3 text-sm text-slate-600">
+                        <p>
+                          <span className="font-medium">Extracted skills:</span>{" "}
+                          {resume.extracted_json.skills?.join(", ") || "None detected"}
+                        </p>
+                        {resume.extracted_json.education?.length ? (
+                          <p className="mt-1">
+                            <span className="font-medium">Education:</span>{" "}
+                            {resume.extracted_json.education.join("; ")}
+                          </p>
+                        ) : null}
+                        {resume.extracted_json.review_required && (
+                          <p className="mt-2 text-xs text-amber-700">
+                            Review this extraction before using it for recommendations.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Keywords section */}

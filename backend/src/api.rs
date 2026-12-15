@@ -3,7 +3,7 @@ use crate::db::Db;
 use crate::hunt;
 use crate::models::*;
 use crate::scraper;
-use axum::extract::{Extension, Path, Query, Request, State};
+use axum::extract::{Extension, Multipart, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -46,6 +46,8 @@ pub fn router(db: Db) -> Router {
         .route("/applications/due", get(applications_due))
         .route("/applications/:id", get(get_application).patch(update_application).delete(delete_application))
         .route("/profile", get(get_profile).put(put_profile))
+        .route("/resumes", get(list_resumes).post(upload_resume))
+        .route("/resumes/:id", get(get_resume).delete(delete_resume))
         .route("/linkedin/auth-url", get(linkedin_auth_url))
         .route("/linkedin/callback", post(linkedin_callback))
         .route("/linkedin/status", get(linkedin_status))
@@ -604,6 +606,87 @@ async fn put_profile(
     }
     Ok(Json(ApiMessage {
         message: "profile saved".into(),
+    }))
+}
+
+async fn upload_resume(
+    Extension(db): Extension<Db>,
+    mut multipart: Multipart,
+) -> Result<Json<Resume>, (StatusCode, String)> {
+    const MAX_RESUME_BYTES: usize = 10 * 1024 * 1024;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("invalid upload: {e}")))?
+    {
+        if field.name() != Some("resume") {
+            continue;
+        }
+        let filename = field
+            .file_name()
+            .unwrap_or("resume")
+            .to_string();
+        let mime_type = field
+            .content_type()
+            .map(str::to_string)
+            .unwrap_or_else(|| "application/octet-stream".into());
+        let content = field
+            .bytes()
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("could not read upload: {e}")))?
+            .to_vec();
+        if content.len() > MAX_RESUME_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "resume exceeds the 10 MB size limit".into(),
+            ));
+        }
+        if content.is_empty() {
+            return Err((StatusCode::BAD_REQUEST, "resume file is empty".into()));
+        }
+
+        let text = hunt::extract_resume_text(&mime_type, &filename, &content)
+            .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+        let structured = hunt::structure_resume_text(&text);
+        let id = db
+            .insert_resume(&filename, &mime_type, &content, &text, &structured)
+            .map_err(rusqlite_err)?;
+        return db
+            .get_resume(id)
+            .map_err(rusqlite_err)?
+            .map(Json)
+            .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "resume was not stored".into()));
+    }
+
+    Err((StatusCode::BAD_REQUEST, "resume field is required".into()))
+}
+
+async fn list_resumes(
+    Extension(db): Extension<Db>,
+) -> Result<Json<Vec<Resume>>, (StatusCode, String)> {
+    db.list_resumes().map(Json).map_err(rusqlite_err)
+}
+
+async fn get_resume(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+) -> Result<Json<Resume>, (StatusCode, String)> {
+    db.get_resume(id)
+        .map_err(rusqlite_err)?
+        .map(Json)
+        .ok_or((StatusCode::NOT_FOUND, "resume not found".into()))
+}
+
+async fn delete_resume(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+) -> Result<Json<ApiMessage>, (StatusCode, String)> {
+    if !db.delete_resume(id).map_err(rusqlite_err)? {
+        return Err((StatusCode::NOT_FOUND, "resume not found".into()));
+    }
+    Ok(Json(ApiMessage {
+        message: "resume deleted".into(),
     }))
 }
 

@@ -2,6 +2,10 @@ use crate::db::Db;
 use crate::models::{Lead, NewLead};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
+use std::io::{Cursor, Read};
+use zip::ZipArchive;
+use quick_xml::Reader;
+use quick_xml::events::Event;
 
 // 
 // User profile (used for scoring + outreach personalisation)
@@ -252,6 +256,136 @@ fn rate_hint(rate: &str) -> String {
     } else {
         format!(" My usual rate is {} and I am happy to align it with your budget.", rate)
     }
+}
+
+pub fn extract_resume_text(mime_type: &str, filename: &str, content: &[u8]) -> Result<String, String> {
+    let kind = mime_type.to_lowercase();
+    if kind.contains("pdf") || filename.to_lowercase().ends_with(".pdf") {
+        pdf_extract::extract_text_from_mem(content)
+            .map_err(|e| format!("could not extract PDF text: {e}"))
+    } else if kind.contains("word")
+        || kind.contains("officedocument")
+        || filename.to_lowercase().ends_with(".docx")
+    {
+        extract_docx_text(content)
+    } else {
+        Err("unsupported resume type; upload a PDF or DOCX file".into())
+    }
+}
+
+fn extract_docx_text(content: &[u8]) -> Result<String, String> {
+    let mut archive =
+        ZipArchive::new(Cursor::new(content)).map_err(|e| format!("invalid DOCX archive: {e}"))?;
+    let mut document = archive
+        .by_name("word/document.xml")
+        .map_err(|e| format!("DOCX document XML not found: {e}"))?;
+    let mut xml = String::new();
+    document
+        .read_to_string(&mut xml)
+        .map_err(|e| format!("could not read DOCX XML: {e}"))?;
+
+    let mut reader = Reader::from_str(&xml);
+    reader.config_mut().trim_text(true);
+    let mut text = String::new();
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Text(event)) => {
+                if let Ok(value) = event.decode() {
+                    if !text.is_empty()
+                        && !text.chars().next_back().is_some_and(char::is_whitespace)
+                    {
+                        text.push(' ');
+                    }
+                    text.push_str(value.as_ref());
+                }
+            }
+            Ok(Event::End(event))
+                if event.name().as_ref() == b"w:p" =>
+            {
+                text.push('\n');
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("could not parse DOCX XML: {e}")),
+            _ => {}
+        }
+        buf.clear();
+    }
+    if text.trim().is_empty() {
+        return Err("resume DOCX contains no readable text".into());
+    }
+    Ok(text.trim().to_string())
+}
+
+pub fn structure_resume_text(text: &str) -> serde_json::Value {
+    let normalized = text.to_lowercase();
+    let known_skills = [
+        "python", "java", "javascript", "typescript", "react", "angular", "vue",
+        "node.js", "rust", "golang", "go", "sql", "mysql", "postgresql", "mongodb",
+        "docker", "kubernetes", "aws", "azure", "gcp", "git", "linux", "html",
+        "css", "django", "flask", "spring", "rest api", "graphql", "machine learning",
+        "data analysis", "excel", "figma", "photoshop", "c++", "c#", "php", "ruby",
+    ];
+    let mut skills = Vec::new();
+    for skill in known_skills {
+        if normalized.contains(skill) && !skills.iter().any(|v: &String| v.eq_ignore_ascii_case(skill)) {
+            skills.push(skill.to_string());
+        }
+    }
+
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let education = lines
+        .iter()
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            lower.contains("bachelor")
+                || lower.contains("master")
+                || lower.contains("bca")
+                || lower.contains("b.sc")
+                || lower.contains("university")
+                || lower.contains("college")
+        })
+        .take(10)
+        .map(|line| (*line).to_string())
+        .collect::<Vec<_>>();
+    let experience = lines
+        .iter()
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            lower.contains("experience")
+                || lower.contains("worked")
+                || lower.contains("developed")
+                || lower.contains("intern")
+        })
+        .take(10)
+        .map(|line| (*line).to_string())
+        .collect::<Vec<_>>();
+    let certifications = lines
+        .iter()
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            lower.contains("certification")
+                || lower.contains("certificate")
+                || lower.contains("coursera")
+                || lower.contains("udemy")
+        })
+        .take(10)
+        .map(|line| (*line).to_string())
+        .collect::<Vec<_>>();
+
+    serde_json::json!({
+        "skills": skills,
+        "education": education,
+        "experience": experience,
+        "certifications": certifications,
+        "projects": [],
+        "summary": lines.first().unwrap_or(&"").to_string(),
+        "review_required": true,
+    })
 }
 
 // LinkedIn OAuth handling
@@ -560,5 +694,23 @@ mod tests {
         assert_eq!(loaded.rate.as_deref(), Some("$50/hr"));
         assert_eq!(loaded.fiverr.as_deref(), Some("fiverr.com/aarav"));
         assert_eq!(loaded.education.as_deref(), Some("B.Tech Computer Science"));
+    }
+
+    #[test]
+    fn structures_resume_text_without_fabricating_missing_data() {
+        let text = "Aarav Sharma\nBachelor of Computer Applications\nExperience with Python and React\nAWS Certified Solutions Architect";
+        let value = structure_resume_text(text);
+        let skills = value["skills"].as_array().unwrap();
+        assert!(skills.iter().any(|skill| skill == "python"));
+        assert!(skills.iter().any(|skill| skill == "react"));
+        assert!(!value["education"].as_array().unwrap().is_empty());
+        assert_eq!(value["review_required"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn resume_extraction_rejects_unsupported_file_types() {
+        let result = extract_resume_text("text/plain", "resume.txt", b"plain text");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("PDF or DOCX"));
     }
 }

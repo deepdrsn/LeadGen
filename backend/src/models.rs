@@ -203,3 +203,15 @@ pub struct ApplicationUpdate {
     pub notes: Option<String>,
     pub follow_up: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Resume {
+    pub id: i64,
+    pub filename: String,
+    pub mime_type: String,
+    pub size: i64,
+    pub status: String,
+    pub extracted_text: Option<String>,
+    pub extracted_json: Option<serde_json::Value>,
+    pub created_at: String,
+}

@@ -17,10 +17,6 @@ node_modules/
 dist/
 *.log
 
-# Hardhat build artifacts
-contracts/artifacts/
-contracts/cache/
-
 # env & secrets
 .env
 .env.local

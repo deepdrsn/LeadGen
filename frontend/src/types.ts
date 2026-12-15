@@ -91,33 +91,6 @@ export interface NewClient {
   preferences: string | null;
 }
 
-export interface ContractRow {
-  id: number;
-  client_id: number;
-  client_address: string | null;
-  freelancer_address: string | null;
-  contract_address: string | null;
-  title: string;
-  amount_wei: string | null;
-  currency: string;
-  status: string;
-  tx_hash: string | null;
-  deployed_at: string | null;
-  notes: string | null;
-  created_at: string;
-}
-
-export interface NewContract {
-  client_id: number;
-  client_address: string | null;
-  freelancer_address: string | null;
-  contract_address: string | null;
-  title: string;
-  amount_wei: string | null;
-  currency: string;
-  notes: string | null;
-}
-
 export interface Stats {
   total_leads: number;
   new_leads: number;
@@ -125,7 +98,6 @@ export interface Stats {
   won_leads: number;
   total_clients: number;
   active_clients: number;
-  total_contracts: number;
   total_applications: number;
   interviewed: number;
   hired: number;

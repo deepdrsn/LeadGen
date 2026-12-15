@@ -1,8 +1,8 @@
 # Deployment Guide
 
-This project deploys to free hosting with Render, plus a testnet contract, and (optional) a free
-custom domain. Everything here is driven from GitHub (`github.com/Pratikeeyyyy/Work`) and the
-Render dashboard — there is no need to run anything locally for the web app.
+This project deploys to free hosting with Render and an optional custom domain. Everything here is
+driven from GitHub (`github.com/Pratikeeyyyy/Work`) and the Render dashboard — there is no need to
+run anything locally for the web app.
 
 The repo ships an **automatic Render Blueprint** (`render.yaml`). Once you connect the GitHub repo
 to Render, it provisions both services for you. You only fill in a few environment variables by hand.
@@ -60,37 +60,7 @@ To keep data across deploys you have two options (both invoiced by Render, not t
 
 ---
 
-## 2. Deploy the smart contract to Sepolia (testnet)
-
-The contract deploy path is already wired (`hardhat.config.js` has a `sepolia` network and
-`contracts/scripts/deploy.js` exists).
-
-From `contracts/`:
-
-```bash
-cp .env.example .env
-# edit .env — fill in:
-#   SEPOLIA_RPC_URL  (from Infura/Alchemy/your node)
-#   PRIVATE_KEY      (the deploying account's private key — NEVER commit this)
-#   FREELANCER_ADDRESS / MEDIATOR_ADDRESS (optional)
-#   AMOUNT_ETH        (default 0.1)
-
-# The address needs testnet ETH. Get some from a Sepolia faucet.
-
-npm install
-npm run deploy:sepolia
-```
-
-Copy the printed `FreelanceEscrow deployed to:` address into the app's Contracts page when you
-record a deploy. (A deployed address is not "baked in" anywhere in the code — you paste it per
-contract, which keeps the flow flexible.)
-
-Verify on Etherscan with `npx hardhat verify --network sepolia <ADDRESS> <freelancer> <mediator>`
-(requires `ETHERSCAN_API_KEY`).
-
----
-
-## 3. Free custom domain
+## 2. Free custom domain
 
 Options, cheapest first. The app itself doesn't care — both services are served over HTTPS, so any
 of these work.
@@ -117,8 +87,6 @@ With the frontend and API live, the full job-hunt pipeline works over the intern
 - **Score**: fill your profile in Settings → run Rescore — leads ranked 0–100 by fit.
 - **Outreach**: auto-drafted proposal / LinkedIn message / email per lead.
 - **Applications**: track saved → applied → … → hired with follow-ups.
-- **Escrow**: record sepolia contract addresses on the Contracts page.
-
 ---
 
 ## Verify after deploy

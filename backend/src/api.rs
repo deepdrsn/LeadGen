@@ -43,9 +43,6 @@ pub fn router(db: Db) -> Router {
         .route("/leads/:id/to-client", post(to_client))
         .route("/clients", get(list_clients).post(add_client))
         .route("/clients/:id", get(get_client).put(update_client).delete(remove_client))
-        .route("/contracts", get(list_contracts).post(add_contract))
-        .route("/contracts/:id/deploy", post(deploy_contract))
-        .route("/contracts/:id/status", patch(update_contract_status))
         .route("/applications", get(list_applications).post(add_application))
         .route("/applications/due", get(applications_due))
         .route("/applications/:id", get(get_application).patch(update_application).delete(delete_application))
@@ -297,7 +294,6 @@ async fn stats(Extension(db): Extension<Db>) -> Json<Stats> {
             won_leads: 0,
             total_clients: 0,
             active_clients: 0,
-            total_contracts: 0,
             total_applications: 0,
             interviewed: 0,
             hired: 0,
@@ -595,95 +591,6 @@ async fn remove_client(
     db.delete_client(id).map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
         message: "client deleted".into(),
-    }))
-}
-
-async fn list_contracts(
-    Extension(db): Extension<Db>,
-) -> Result<Json<Vec<Contract>>, (axum::http::StatusCode, String)> {
-    db.list_contracts()
-        .map(Json)
-        .map_err(rusqlite_err)
-}
-
-async fn add_contract(
-    Extension(db): Extension<Db>,
-    Json(c): Json<NewContract>,
-) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
-    if db.get_client(c.client_id).map_err(rusqlite_err)?.is_none() {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "unknown client".into()));
-    }
-    db.insert_contract(&c).map_err(rusqlite_err)?;
-    Ok(Json(ApiMessage {
-        message: "contract created (status: draft). Deploy the escrow contract on-chain when both sides agree.".into(),
-    }))
-}
-
-#[derive(Deserialize)]
-pub struct DeployRequest {
-    pub tx_hash: Option<String>,
-    pub contract_address: Option<String>,
-}
-
-async fn deploy_contract(
-    Extension(db): Extension<Db>,
-    Path(id): Path<i64>,
-    Json(body): Json<DeployRequest>,
-) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
-    // A real on-chain deployment is required: both the transaction hash and the
-    // deployed contract address must be supplied by the wallet that sends the
-    // deployment transaction. There is intentionally no demo/stub fallback.
-    let tx_hash = body
-        .tx_hash
-        .clone()
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let contract_address = body
-        .contract_address
-        .clone()
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if tx_hash.len() < 2 || !tx_hash.starts_with("0x") {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "a valid tx_hash (0x…) is required".into()));
-    }
-    if contract_address.len() < 2 || !contract_address.starts_with("0x") {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "a contract_address (0x…) is required".into()));
-    }
-    if db.get_contract(id).map_err(rusqlite_err)?.is_none() {
-        return Err((axum::http::StatusCode::NOT_FOUND, "contract not found".into()));
-    }
-    db.update_contract_deployment(id, "deployed", &tx_hash, Some(&contract_address))
-        .map_err(rusqlite_err)?;
-    Ok(Json(ApiMessage {
-        message: "Escrow deployment recorded.".into(),
-    }))
-}
-
-async fn update_contract_status(
-    Extension(db): Extension<Db>,
-    Path(id): Path<i64>,
-    Json(s): Json<StatusUpdate>,
-) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
-    let valid = [
-        "deployed",
-        "funded",
-        "in_progress",
-        "submitted",
-        "completed",
-        "disputed",
-        "refunded",
-    ];
-    if !valid.contains(&s.status.as_str()) {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "invalid status".into()));
-    }
-    if db.get_contract(id).map_err(rusqlite_err)?.is_none() {
-        return Err((axum::http::StatusCode::NOT_FOUND, "contract not found".into()));
-    }
-    db.update_contract_status(id, &s.status).map_err(rusqlite_err)?;
-    Ok(Json(ApiMessage {
-        message: "contract status updated".into(),
     }))
 }
 

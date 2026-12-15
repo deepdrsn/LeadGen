@@ -19,7 +19,7 @@ Open http://localhost:5173.
 
 ## Multi-user authentication
 
-LeadGen supports multiple accounts. Each account has its **own isolated data** (leads, clients, contracts, applications, profile, settings) stored in a separate database file, so users never see each other's data. On first launch you'll see the login screen — switch to **Create an account**, pick a username + password, and you're in.
+LeadGen supports multiple accounts. Each account has its **own isolated data** (leads, clients, applications, profile, settings) stored in a separate database file, so users never see each other's data. On first launch you'll see the login screen — switch to **Create an account**, pick a username + password, and you're in.
 
 Passwords are **never stored in plaintext** — they're hashed with PBKDF2-HMAC-SHA256 (random salt). Tokens are opaque random strings held in memory (7-day TTL) and invalidated on server restart.
 
@@ -79,7 +79,7 @@ On any lead, click **Track application** to add it to the Applications page, the
 ## Tests
 
 ```bash
-cd backend && cargo test        # 48 tests
-cd frontend && npx vitest run   # 26 tests
-cd contracts && npm run test    # escrow
+cd backend && cargo test
+cd frontend && npm test
+cd frontend && npm run build
 ```

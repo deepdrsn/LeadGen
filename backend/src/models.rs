@@ -73,35 +73,6 @@ pub struct NewClient {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Contract {
-    pub id: i64,
-    pub client_id: i64,
-    pub client_address: Option<String>,
-    pub freelancer_address: Option<String>,
-    pub contract_address: Option<String>,
-    pub title: String,
-    pub amount_wei: Option<String>,
-    pub currency: String,
-    pub status: String,
-    pub tx_hash: Option<String>,
-    pub deployed_at: Option<String>,
-    pub notes: Option<String>,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NewContract {
-    pub client_id: i64,
-    pub client_address: Option<String>,
-    pub freelancer_address: Option<String>,
-    pub contract_address: Option<String>,
-    pub title: String,
-    pub amount_wei: Option<String>,
-    pub currency: String,
-    pub notes: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Stats {
     pub total_leads: i64,
     pub new_leads: i64,
@@ -109,7 +80,6 @@ pub struct Stats {
     pub won_leads: i64,
     pub total_clients: i64,
     pub active_clients: i64,
-    pub total_contracts: i64,
     pub total_applications: i64,
     pub interviewed: i64,
     pub hired: i64,

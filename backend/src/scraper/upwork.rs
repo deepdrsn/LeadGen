@@ -378,14 +378,63 @@ fn extract_meta(title: &str, description: &str) -> (Option<String>, Option<Strin
 fn keyword_relevant(tag: &str) -> bool {
     let t = tag.to_lowercase();
     let tech_terms = [
-        "react", "reactjs", "node", "nodejs", "rust", "solidity", "python", "django", "flask",
-        "javascript", "typescript", "frontend", "backend", "fullstack", "web", "api", "rest",
-        "graphql", "sql", "database", "blockchain", "web3", "smart contract", "solana", "ethereum",
-        "tailwind", "css", "html", "vue", "angular", "next.js", "cloud", "aws", "laravel", "php",
-        "java", "spring", "go", "golang", "c++", "ai", "ml", "machine learning", "automation",
-        "scraping", "data", "figma", "ui", "ux", "saas", "mobile", "app", "shopify", "wordpress",
+        "react",
+        "reactjs",
+        "node",
+        "nodejs",
+        "rust",
+        "python",
+        "django",
+        "flask",
+        "javascript",
+        "typescript",
+        "frontend",
+        "backend",
+        "fullstack",
+        "web",
+        "api",
+        "rest",
+        "graphql",
+        "sql",
+        "database",
+        "tailwind",
+        "css",
+        "html",
+        "vue",
+        "angular",
+        "next.js",
+        "cloud",
+        "aws",
+        "laravel",
+        "php",
+        "java",
+        "spring",
+        "go",
+        "golang",
+        "c++",
+        "ai",
+        "ml",
+        "machine learning",
+        "automation",
+        "scraping",
+        "data",
+        "figma",
+        "ui",
+        "ux",
+        "saas",
+        "mobile",
+        "app",
+        "shopify",
+        "wordpress",
     ];
-    tech_terms.iter().any(|term| t.contains(term))
+    tech_terms.iter().any(|term| {
+        if term.len() <= 2 {
+            t.split(|character: char| !character.is_ascii_alphanumeric())
+                .any(|word| word == *term)
+        } else {
+            t.contains(term)
+        }
+    })
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -411,6 +460,14 @@ fn keyword_clean(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyword_filter_keeps_general_tech_and_omits_blockchain_tags() {
+        assert!(keyword_relevant("React"));
+        assert!(keyword_relevant("AI"));
+        assert!(!keyword_relevant("Solidity"));
+        assert!(!keyword_relevant("Blockchain"));
+    }
 
     #[test]
     fn parses_rss_items() {

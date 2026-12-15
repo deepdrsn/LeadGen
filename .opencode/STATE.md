@@ -1,6 +1,8 @@
 # LeadGen — Project State
 
-> Last updated: 2026-08-31
+> Last updated: 2026-12-15
+>
+> Historical implementation log: the blockchain and escrow features described below were removed during the approved Stage 1 removal. Do not treat those sections as current product functionality.
 
 ## Git status
 

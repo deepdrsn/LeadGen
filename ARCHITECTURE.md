@@ -7,9 +7,8 @@ LeadGen is a three-part application:
 - React/TypeScript frontend.
 - Rust/Axum REST backend.
 - SQLite persistence.
-- Optional and separate Solidity/Hardhat contract package in the inherited repository.
 
-The revised product should remain a full-stack career opportunity platform. Blockchain escrow is not part of its target architecture.
+The application remains a full-stack career opportunity platform; no blockchain or escrow component is part of the current architecture.
 
 ## 2. Current architecture
 
@@ -54,7 +53,7 @@ Public RSS/APIs/manual sources
 - Defines public/protected routing.
 - Implements bearer authentication middleware.
 - Handles registration/login/logout/status.
-- Handles leads, applications, clients, contracts, settings, profile, LinkedIn, scraping, and stats.
+- Handles leads, applications, clients, settings, profile, LinkedIn, scraping, and stats.
 
 ### `auth.rs`
 
@@ -68,7 +67,7 @@ Public RSS/APIs/manual sources
 - Executes migrations.
 - Stores account registry users.
 - Creates and caches per-user database connections.
-- Implements lead/client/contract/application/profile/settings queries.
+- Implements lead/client/application/profile/settings queries.
 
 ### `hunt.rs`
 
@@ -87,9 +86,9 @@ Public RSS/APIs/manual sources
 - `App.tsx`: authentication gate, routes, session and toast providers.
 - `api.ts`: centralized fetch/auth and API methods.
 - `session.tsx`: username context.
-- `pages/`: dashboard, leads, applications, discovery, clients, contracts, settings, login, LinkedIn callback.
+- `pages/`: dashboard, leads, applications, discovery, clients, settings, login, LinkedIn callback.
 - `components/`: layout and reusable UI.
-- `lib/`: wallet/escrow helpers, formatting, assistant behavior.
+- `lib/`: formatting, assistant behavior, and shared frontend utilities.
 
 ## 5. Current database model
 
@@ -101,7 +100,6 @@ Per-user database:
 
 - `leads`
 - `clients`
-- `contracts`
 - `settings`
 - `applications`
 - `resumes`
@@ -218,7 +216,7 @@ Use a pure Rust matching module that accepts a candidate profile and opportunity
 
 Keep keyword and semantic implementations behind one trait/interface so their quality can be evaluated.
 
-## 10. Blockchain boundary
+## 10. Legacy schema migration
 
-The inherited `contracts/` package and frontend wallet/escrow code should be isolated or removed from the main career platform. The backend contract table is not required for the revised LeadGen MVP.
+Existing databases drop the legacy `contracts` table when it is empty. If it contains records, startup stops and requires export/review rather than deleting them. The migration preserves leads, clients, applications, and other career data. It removes blockchain-oriented terms only from the untouched seeded default keyword string; customized search terms are retained.
 

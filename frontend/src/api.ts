@@ -5,13 +5,11 @@ import type {
   ApplyKit,
   AutoUpdateSettings,
   Client,
-  ContractRow,
   KeywordSetting,
   Lead,
   MatchExplanation,
   NewApplication,
   NewClient,
-  NewContract,
   NewLead,
   OutreachDraft,
   Profile,
@@ -175,20 +173,6 @@ export const api = {
     }),
   deleteClient: (id: number) =>
     request<ApiMessage>(`/clients/${id}`, { method: "DELETE" }),
-
-  listContracts: () => request<ContractRow[]>("/contracts"),
-  addContract: (contract: NewContract) =>
-    request<ApiMessage>("/contracts", { method: "POST", body: JSON.stringify(contract) }),
-  deployContract: (id: number, result: { tx_hash: string; contract_address: string }) =>
-    request<ApiMessage>(`/contracts/${id}/deploy`, {
-      method: "POST",
-      body: JSON.stringify(result),
-    }),
-  updateContractStatus: (id: number, status: string) =>
-    request<ApiMessage>(`/contracts/${id}/status`, {
-      method: "PATCH",
-      body: JSON.stringify({ status }),
-    }),
 
   getKeywords: () => request<KeywordSetting>("/settings/keywords"),
   saveKeywords: (keywords: string[]) =>

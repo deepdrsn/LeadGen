@@ -104,20 +104,6 @@ export default function Dashboard() {
             />
           )}
 
-          {stats.total_contracts > 0 ? (
-            <StatCard
-              label="Contracts"
-              value={stats.total_contracts}
-              icon={<Icon name="contracts" className="text-green-500" />}
-            />
-          ) : (
-            <StatCard
-              label="Contracts"
-              value={0}
-              icon={<Icon name="contracts" className="text-slate-400" />}
-            />
-          )}
-
           <StatCard
             label="Applications"
             value={stats.total_applications}

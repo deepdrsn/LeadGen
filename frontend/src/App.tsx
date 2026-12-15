@@ -16,7 +16,6 @@ const Leads = lazy(() => import("./pages/Leads"));
 const Applications = lazy(() => import("./pages/Applications"));
 const Discover = lazy(() => import("./pages/Discover"));
 const Clients = lazy(() => import("./pages/Clients"));
-const Contracts = lazy(() => import("./pages/Contracts"));
 const Settings = lazy(() => import("./pages/Settings"));
 const LinkedinCallback = lazy(() => import("./pages/LinkedinCallback"));
 const Login = lazy(() => import("./pages/Login"));
@@ -100,7 +99,6 @@ export default function App() {
             <Route path="/applications" element={<Applications />} />
             <Route path="/discover" element={<Discover />} />
             <Route path="/clients" element={<Clients />} />
-            <Route path="/contracts" element={<Contracts />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

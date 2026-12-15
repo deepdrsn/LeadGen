@@ -9,8 +9,9 @@
 - Phase 5 weighted explanation foundation: implemented.
 - Phase 6 application tracking and analytics: existing tracking expanded with due/status/trend analytics.
 - Phase 7 role-gated admin API foundation: implemented; the UI and final role-management workflow remain follow-up work.
+- Blockchain and escrow removal: implemented and verified; clients, leads, discovery, and applications remain in scope.
 
-This roadmap follows the revised master plan. It does not authorize implementation now; work should begin only after user approval.
+This roadmap follows the revised master plan and reflects the approved removal of the inherited blockchain feature.
 
 ## Recommended principles
 
@@ -19,7 +20,7 @@ This roadmap follows the revised master plan. It does not authorize implementati
 - Make every matching, parsing, duplicate, and freshness result auditable.
 - Avoid paid AI or large local models as mandatory dependencies.
 - Keep real, imported, manually submitted, and demonstration data clearly labeled.
-- Remove or isolate blockchain escrow from the main product scope.
+- Keep blockchain, cryptocurrency, wallets, and smart-contract escrow out of the product.
 
 ## Phase 1: Repository stabilization
 
@@ -36,7 +37,7 @@ Work:
 
 1. Fix frontend TypeScript/build failures.
 2. Confirm backend toolchain and add Windows copy-paste setup instructions.
-3. Run and document backend, frontend, and contract test results.
+3. Run and document backend and frontend test/build results.
 4. Add `.env.example` or approved configuration patterns without secrets.
 5. Verify `/health`, registration, login, logout, and protected routes with integration tests.
 
@@ -216,16 +217,12 @@ Work:
 3. Add system analytics and review queues.
 4. Run module and end-to-end tests.
 5. Add diagrams, screenshots, methodology, limitations, and defence materials.
-6. Decide whether blockchain files remain isolated or are removed.
 
 ## Blockchain disposition
 
-Recommended order:
+Completed under user approval:
 
-1. Audit and document the existing contract and frontend integration.
-2. Stabilize the core career platform.
-3. Remove wallet/escrow routes and UI from the default experience.
-4. Optionally isolate the Solidity package as a separate archived/experimental module.
-
-Do not modify it in an early stabilization phase unless removing it is explicitly approved.
+- Removed wallet and escrow routes, API handlers, database models/table, UI, and dependencies.
+- Removed the Solidity/Hardhat package and deployment instructions.
+- Retained ordinary client management, lead conversion, opportunity discovery, and application tracking.
 

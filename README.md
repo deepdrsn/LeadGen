@@ -1,25 +1,12 @@
 # LeadGen
 
-All-in-one job-hunt automation: freelance gigs + full-time jobs + client/lead outreach in one dashboard, with lead fit-scoring, auto-drafted outreach, application tracking, and escrow-backed contracts. Protected by official legal sources only — Indeed RSS, LinkedIn OAuth, and manual import — never account/password scraping.
+All-in-one opportunity discovery and application management: freelance gigs + full-time jobs, lead fit-scoring, auto-drafted outreach, client management, and application tracking. Uses public sources, LinkedIn OAuth, and manual import — never account/password scraping.
 
 ## Architecture
 
 ```
-contracts/   Solidity + Hardhat     FreelanceEscrow.sol — on-chain escrow
 backend/     Rust + Axum            REST API, SQLite, multi-source scrapers, scoring + outreach
-frontend/    React + Vite + Tailwind  Dashboard, pipeline, wallet integration
-```
-
-### Escrow lifecycle
-
-```
-Deploy (client deposits ETH) → Funded
-  ↳ Freelancer: startWork() → InProgress
-    ↳ Freelancer: submitWork() → Submitted
-      ↳ Client: approve() → Completed (funds released)
-      ↳ Either: raiseDispute() → Disputed → mediator resolves
-  ↳ Client: cancelBeforeWork() → Refunded
-  ↳ Client: refundAfterDeadline() → Refunded (after 30 days)
+frontend/    React + Vite + Tailwind  Dashboard, discovery, and application pipeline
 ```
 
 ## Getting started
@@ -39,21 +26,9 @@ npm install
 npm run dev        # starts on :5173, proxies API to :8080
 ```
 
-### Contracts
-
-```bash
-cd contracts
-npm install
-npm run compile    # compile Solidity
-npm run test       # run escrow tests
-npm run deploy:local   # deploy to local Hardhat node
-```
-
-For Sepolia/mainnet deploy, copy `.env.example` → `.env` and fill in keys.
-
 ## Auth
 
-The app supports multiple accounts. Each registered user's data (leads, clients, contracts, applications, profile, settings) is fully isolated in its own database file — accounts never share data. Register with a username + password via `/register`, then log in to get a token (7-day session). All business endpoints require `Authorization: Bearer <token>`. Passwords are stored hashed with PBKDF2-HMAC-SHA256. See `SETUP.md`.
+The app supports multiple accounts. Each registered user's data (leads, clients, applications, profile, settings) is fully isolated in its own database file — accounts never share data. Register with a username + password via `/register`, then log in to get a token (7-day session). All business endpoints require `Authorization: Bearer <token>`. Passwords are stored hashed with PBKDF2-HMAC-SHA256. See `SETUP.md`.
 
 ## API endpoints
 
@@ -85,9 +60,6 @@ Protected (require `Authorization: Bearer <token>`):
 | POST | `/leads/:id/to-client` | Convert lead to client |
 | GET/POST | `/clients` | List / create clients |
 | GET/PUT/DELETE | `/clients/:id` | CRUD a client |
-| GET/POST | `/contracts` | List / create contracts |
-| POST | `/contracts/:id/deploy` | Record on-chain deployment |
-| PATCH | `/contracts/:id/status` | Update contract lifecycle status |
 | GET/PUT | `/settings/keywords` | Manage scrape keywords |
 | GET/PUT | `/settings/sources` | Manage enabled sources |
 | POST | `/scrape` | Run scrape now |
@@ -106,7 +78,7 @@ Protected (require `Authorization: Bearer <token>`):
 2. **Score** — fill **Settings → My profile** (skills, location, rate) and hit **Rescore** on the Leads page. Leads are ranked 0–100 by skill overlap + location + recency.
 3. **Outreach** — open any lead and **Generate outreach** to get a copy-paste proposal, LinkedIn message, and email drafted from your profile.
 4. **Track** — on any lead, **Track application** promotes it into the Applications page where you move it through saved → applied → replied → interviewed → offered → hired, with follow-up nudges and notes.
-5. **Close** — convert won leads to clients and escrow contracts protect payments.
+5. **Manage clients** — convert won leads to client records and maintain client details separately from the application pipeline.
 
 See `SETUP.md` for LinkedIn OAuth app creation and source notes.
 
@@ -123,5 +95,4 @@ Realistic expectation: this maximizes the number of tailored applications you ca
 ## Tech stack
 
 - **Backend**: Rust, Axum 0.7, rusqlite (bundled SQLite), reqwest, rss
-- **Contracts**: Solidity ^0.8.20, Hardhat, ethers v6
-- **Frontend**: React 18, TypeScript, Vite 6, Tailwind CSS v4, ethers v6, react-router-dom v6
+- **Frontend**: React 18, TypeScript, Vite 6, Tailwind CSS v4, react-router-dom v6

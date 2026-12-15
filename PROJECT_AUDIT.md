@@ -4,6 +4,8 @@ Audit date: 2026-12-15
 
 This is a repository audit only. No application source code was modified.
 
+> **Historical snapshot:** The findings below describe the repository during the original audit, before the approved blockchain-removal stage. The blockchain and escrow implementation has since been removed; see `BLOCKCHAIN_REMOVAL_PLAN.md` and the current `FEATURE_STATUS.md` for the resulting state. The original source/test observations are retained as audit history, not as a description of current functionality.
+
 ## 1. Scope and evidence
 
 I inspected the master plan, repository structure, backend, frontend, SQLite schema, API routing, authentication, scrapers, smart contracts, configuration, and existing tests.
@@ -29,7 +31,7 @@ Post-audit implementation note:
 
 The existing application is a Rust/Axum + SQLite + React/TypeScript lead and freelance pipeline. It has multi-user bearer-token authentication, per-user SQLite databases, lead and application tracking, profile/settings storage, public-source collection, template outreach, a dashboard, LinkedIn OAuth configuration, and a separate Solidity escrow system.
 
-The revised master plan is materially different. LeadGen should be an intelligent career opportunity platform focused on explainable job matching, resume parsing, profile intelligence, duplicate/freshness detection, skill-gap analysis, application tracking, analytics, and Nepal/international opportunity discovery. Several current features are unrelated or counter to that scope, especially escrow, cryptocurrency wallet integration, client management, and blockchain contracts.
+The revised master plan is materially different. LeadGen should be an intelligent career opportunity platform focused on explainable job matching, resume parsing, profile intelligence, duplicate/freshness detection, skill-gap analysis, application tracking, analytics, and Nepal/international opportunity discovery. In the initial audit, escrow and wallet integration were identified as out of scope. Client management and lead-to-client conversion have since been explicitly retained.
 
 The stack should remain Rust/Axum, SQLite, and React/TypeScript. It is capable of supporting the revised goals; no strong technical reason was found to replace it.
 
@@ -268,7 +270,7 @@ No role-based administrator API or authorization role model was found.
 - Contracts: Hardhat, Nomic Foundation toolbox, dotenv.
 - Backend: no direct chain RPC or verification dependency; it only stores deployment metadata supplied by the wallet/frontend.
 
-**Revised-plan decision:** blockchain escrow is explicitly out of scope. It should be removed from the active product architecture or isolated from the career-platform core, unless the user later approves a separate advanced/optional module.
+**Disposition:** the user approved removing blockchain and escrow from the active product. The associated frontend, backend, schema, dependencies, contract package, and active setup/deployment documentation have since been removed. This section documents only the pre-removal audit findings.
 
 ## 10. Master-plan gap analysis
 

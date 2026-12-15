@@ -32,7 +32,6 @@ const EMPTY_STATS: Stats = {
   won_leads: 0,
   total_clients: 0,
   active_clients: 0,
-  total_contracts: 0,
   total_applications: 0,
   interviewed: 0,
   hired: 0,
@@ -72,7 +71,7 @@ interface Msg {
 }
 
 const GREETING =
-  "Hey, I'm Pratik 👋 Ask me anything about your freelance hunt — leads, scraping, applications, escrow, your profile. It all works from your live data.";
+  "Hey, I'm Pratik 👋 Ask me about opportunities, scraping, applications, your profile, or skills. I answer from your live data.";
 
 function AskProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -340,7 +339,7 @@ export function AskPratikCard() {
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-bold text-slate-900">Need a hand? Ask Pratik</span>
         <span className="block truncate text-sm text-slate-500">
-          Leads, scraping, escrow, your CV — I answer from your live data in a tap.
+          Opportunities, applications, your skills — I answer from your live data in a tap.
         </span>
       </span>
       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-indigo-600 shadow-sm transition-transform group-hover:translate-x-0.5">

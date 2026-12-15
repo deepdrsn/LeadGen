@@ -47,7 +47,7 @@ export function askPratik(question: string, ctx: PratikContext): string {
 
   // Greetings
   if (/^(hi|hii+|hello|hey|yo|namaste|hola|sup)\b/.test(q)) {
-    return `Hey there! 👋 I'm Pratik, your freelance sidekick. I can tell you about your leads, scraping, applications, escrow, your profile — pretty much anything happening in here. What are we working on today?`;
+    return `Hey there! 👋 I'm Pratik, your opportunity-search sidekick. I can tell you about your leads, discovery, applications, your profile, and skills. What are we working on today?`;
   }
 
   if (/who are you|what are you|your name|are you a bot|are you ai/.test(q)) {
@@ -58,7 +58,7 @@ export function askPratik(question: string, ctx: PratikContext): string {
   if (/what can you do|how can you help|help me|features|what do you do|how do you use|guide|tutorial|getting started|started/.test(q)) {
     return section(
       "Here's what I'm good at:",
-      `• Leads — how many you have, what's fresh, what fits your skills\n• Scraping — how to pull new gigs from Indeed, Remotive, etc.\n• Applications — your pipeline from saved → hired\n• Escrow — explain the contract flow and payments\n• Profile & CV — your skills, links, and how scoring works\n\nTry one of the quick questions below, or just ask in plain English.`,
+      `• Opportunities — what is fresh and how well it fits your skills\n• Discovery — how to find jobs from Indeed, Remotive, and other sources\n• Applications — your pipeline from saved → hired\n• Clients — manage details for clients you work with\n• Profile & CV — your skills, links, and how scoring works\n\nTry one of the quick questions below, or just ask in plain English.`,
     );
   }
 
@@ -119,15 +119,7 @@ export function askPratik(question: string, ctx: PratikContext): string {
 
   // Clients
   if (/(client|convert)/.test(q)) {
-    return `You have ${count(ctx.stats.total_clients)} clients, ${count(ctx.stats.active_clients)} active. Convert a won lead with "Convert to client" on the Leads page — then you can attach contracts and escrow to close the deal.`;
-  }
-
-  // Escrow / contracts / payment
-  if (/(escrow|contract|payment|get paid|wallet|pay(ment)?|crypto|on.?chain|blockchain)/.test(q)) {
-    return section(
-      "Escrow, in plain words:",
-      `A contract is funded on-chain, then the freelancer starts work, submits, and the client approves to release payment. Either side can dispute, and either party can refund/cancel before work starts. A mediator can also split funds 50/50.\n\nYou've got ${count(ctx.stats.total_contracts)} on record. Connect a wallet on the left sidebar to deploy a real one.`,
-    );
+    return `You have ${count(ctx.stats.total_clients)} clients, ${count(ctx.stats.active_clients)} active. Convert a won lead with "Convert to client" on the Leads page, then manage that client's details from Clients.`;
   }
 
   // Checklist / scoring / improve
@@ -150,7 +142,7 @@ export function askPratik(question: string, ctx: PratikContext): string {
   // Can't do / fallback
   return section(
     "Hmm, that one's outside my wheelhouse — but I can help with:",
-    `• "How many leads do I have?"\n• "How do I find leads?"\n• "What are my best skills?"\n• "How does escrow work?"\n• "How do I improve my scores?"\n\nType one of those, or rephrase — I read this stuff pretty well.`,
+    `• "How many leads do I have?"\n• "How do I find leads?"\n• "What are my best skills?"\n• "How do I track applications?"\n• "How do I improve my scores?"\n\nType one of those, or rephrase — I read this stuff pretty well.`,
   );
 }
 
@@ -158,6 +150,6 @@ export const SUGGESTED_QUESTIONS = [
   "How do I find more leads?",
   "How many leads do I have?",
   "What are my best skills?",
-  "How does escrow work?",
+  "How do I track applications?",
   "How can I improve my fit scores?",
 ];

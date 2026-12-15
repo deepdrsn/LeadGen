@@ -23,7 +23,6 @@ const paths: Record<string, ReactNode> = {
       <path d="M16 3.13a4 4 0 0 1 0 7.75" />
     </>
   ),
-  contracts: <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />,
   settings: (
     <>
       <circle cx="12" cy="12" r="3" />
@@ -42,13 +41,6 @@ const paths: Record<string, ReactNode> = {
       <path d="M21 3v5h-5" />
       <path d="M21 12a9 9 0 0 1-14.6 7.2L3 16" />
       <path d="M3 21v-5h5" />
-    </>
-  ),
-  wallet: (
-    <>
-      <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4" />
-      <path d="M3 5v14a2 2 0 0 0 2 2h16v-5" />
-      <path d="M18 12a2 2 0 0 0 0 4h4v-4Z" />
     </>
   ),
   close: (

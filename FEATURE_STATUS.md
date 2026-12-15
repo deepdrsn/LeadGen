@@ -93,40 +93,39 @@ Status meanings follow the master plan:
 | Status distribution | Not implemented | No revised distribution endpoint |
 | Trends over time | Not implemented | No time-series analytics |
 
-## Inherited client and contract features
+## Client management and blockchain removal
 
 | Feature | Status | Notes |
 |---|---|---|
-| Client CRUD | Implemented but needs improvement | Existing but not core revised scope |
-| Lead-to-client conversion | Implemented but needs improvement | Existing but may be removed or deprioritized |
-| Contract records | Implemented but needs improvement | Database/API exist |
-| ETH escrow contract | Fully implemented and tested | 9 Hardhat tests pass |
-| Wallet/deployment UI | Partially implemented | Frontend code exists; build integration currently needs verification |
-| Backend chain verification | Not implemented | Deployment metadata is accepted; no independent chain verification |
+| Client CRUD | Retained | Client records remain available independently of escrow |
+| Lead-to-client conversion | Retained | Won leads can still be converted to client records |
+| Contract records and API | Removed | `/contracts` routes/models and the SQLite table are removed |
+| Smart-contract escrow | Removed | Solidity/Hardhat package and escrow lifecycle UI are removed |
+| Wallet connection | Removed | No MetaMask provider, wallet controls, or ethers dependency remains |
+| Legacy database migration | Implemented | Drops an empty legacy table; startup stops for export/review if any contract records remain; preserves career data and custom keywords |
 
 ## Inherited UI
 
 | Feature | Status | Notes |
 |---|---|---|
-| Frontend test suite | Fully implemented and tested | 26 Vitest tests pass in 4 files |
-| Frontend production build | Broken | TypeScript build currently fails |
+| Frontend test suite | Fully implemented and tested | 19 Vitest tests pass in 4 files after blockchain-specific tests were removed |
+| Frontend production build | Fully implemented and tested | TypeScript check and Vite production build pass |
 | Vite development server | Fully implemented and tested | Serves HTTP 200 at localhost |
 | Settings profile editing | Broken | UI says coming soon and calls mismatched API methods |
 | Lead new-import UI | Partially implemented | Import/import API likely exists, but UI contains coming-soon/new-lead mismatch |
 | Dashboard | Broken | Type mismatches prevent production build |
 | Discover | Broken | Stale types/APIs prevent production build |
 | Leads | Broken | Stale API name and type mismatch prevent production build |
-| Contracts/wallet | Not fully verified | Contract tests pass; frontend build fails |
 
 ## Test and documentation status
 
 | Area | Status | Notes |
 |---|---|---|
-| Frontend unit/component tests | Fully implemented and tested | 26 tests pass |
-| Frontend build | Broken | TypeScript errors found |
-| Contract tests | Fully implemented and tested | 9 Hardhat tests pass |
-| Backend tests | Blocked | Not executed due missing `link.exe`/MSVC linker |
-| Backend live runtime | Blocked | Backend could not be linked/start in this environment |
+| Frontend unit/component tests | Fully implemented and tested | 19 tests pass |
+| Frontend build | Fully implemented and tested | TypeScript check and production build pass |
+| Contract tests | Removed | Solidity/Hardhat feature and test suite were removed |
+| Backend tests | Fully implemented and tested | 56 tests pass, including SQLite migration, safety guards, and retained opportunity parsing |
+| Backend live runtime | Not retested in this removal stage | No live service was started for this change |
 | Security testing | Not implemented | No automated authorization/security suite |
 | Recommendation evaluation | Not implemented | No dataset or metrics |
 | API integration tests | Not implemented | No verified live API suite |

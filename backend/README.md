@@ -1,6 +1,6 @@
 # LeadGen Backend
 
-Rust API server for the LeadGen platform. Serves the lead-generation pipeline and escrow contract management.
+Rust API server for the LeadGen platform. Serves opportunity discovery, client management, and application tracking.
 
 ## Stack
 
@@ -32,15 +32,15 @@ cargo test
 ```
 
 Covers the source scrapers (remotive, weworkremotely, remoteok, indeed, upwork,
-freelancer, fiverr) and the database layer (lead insert/dedupe, scoring, contract
-status updates, settings, user registration + per-user data isolation).
+freelancer, fiverr) and the database layer (lead insert/dedupe, scoring, schema
+migration, settings, user registration + per-user data isolation).
 
 ## Architecture
 
 - `main.rs` — HTTP server bootstrap, tracing, CORS, and the background auto-discovery worker (`auto_discovery_loop`)
 - `auth.rs` — multi-user auth: PBKDF2 password hashing, user-scoped in-memory sessions, auth middleware
 - `api.rs` — all REST route handlers
-- `db.rs` — SQLite schema, migrations, queries
+- `db.rs` — SQLite schema, migrations, queries; removes an empty legacy contracts table and stops for review if records remain
 - `models.rs` — serde structs shared across the API and DB layers
 - `scraper/` — source collectors: `upwork.rs`, `freelancer.rs`, `fiverr.rs`, `indeed.rs`
 - `hunt.rs` — profile fit-scoring and outreach generation

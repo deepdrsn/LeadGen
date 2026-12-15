@@ -1,6 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { Icon } from "./Icon";
-import WalletButton from "./WalletButton";
 import { api, auth } from "../api";
 import { useSession } from "../session";
 
@@ -10,7 +9,6 @@ const NAV = [
   { to: "/discover", label: "Discover", icon: "search", end: false },
   { to: "/applications", label: "Applications", icon: "activity", end: false },
   { to: "/clients", label: "Clients", icon: "clients", end: false },
-  { to: "/contracts", label: "Contracts", icon: "contracts", end: false },
   { to: "/settings", label: "Settings", icon: "settings", end: false },
 ];
 
@@ -18,12 +16,12 @@ function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
       <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-indigo-600 text-white">
-        <Icon name="contracts" className="h-5 w-5" />
+        <Icon name="briefcase" className="h-5 w-5" />
       </div>
       {!compact && (
         <div className="leading-tight">
           <p className="text-sm font-bold text-white">LeadGen</p>
-          <p className="text-[11px] text-slate-400">deals · pipeline · escrow</p>
+          <p className="text-[11px] text-slate-400">opportunities · skills · applications</p>
         </div>
       )}
     </div>
@@ -98,7 +96,6 @@ export default function Layout() {
           <NavItems />
         </div>
         <div className="space-y-2 border-t border-slate-800 px-4 py-4">
-          <WalletButton variant="dark" />
           <UserChip />
           <button
             onClick={onLogout}
@@ -116,7 +113,6 @@ export default function Layout() {
             <Brand compact />
             <div className="ml-auto flex items-center gap-2">
               <UserChip compact />
-              <WalletButton variant="light" />
               <button
                 onClick={onLogout}
                 aria-label="Log out"

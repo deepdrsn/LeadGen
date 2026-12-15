@@ -122,22 +122,6 @@ impl Db {
                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
-            CREATE TABLE IF NOT EXISTS contracts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                client_id INTEGER NOT NULL REFERENCES clients(id),
-                client_address TEXT,
-                freelancer_address TEXT,
-                contract_address TEXT,
-                title TEXT NOT NULL,
-                amount_wei TEXT,
-                currency TEXT NOT NULL DEFAULT 'ETH',
-                status TEXT NOT NULL DEFAULT 'draft',
-                tx_hash TEXT,
-                deployed_at TEXT,
-                notes TEXT,
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
-
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -217,7 +201,7 @@ impl Db {
             CREATE INDEX IF NOT EXISTS idx_sessions_username ON sessions(username);
 
             INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('keywords', 'web development, react, rust, python, blockchain, solidity'),
+            VALUES ('keywords', 'web development, react, rust, python'),
                    ('sources', 'upwork,freelancer,fiverr,indeed,remotive,weworkremotely,remoteok'),
                    ('max_leads_per_run', '100');
             "#,
@@ -228,7 +212,24 @@ impl Db {
         })
     }
 
-    fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    fn migrate(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
+        let has_contracts_table: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contracts')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_contracts_table {
+            let contract_count: i64 =
+                conn.query_row("SELECT COUNT(*) FROM contracts", [], |row| row.get(0))?;
+            if contract_count > 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "legacy contracts table contains records; export and review it before upgrading",
+                )
+                .into());
+            }
+        }
+
         let user_cols: Vec<String> = conn
             .prepare("SELECT name FROM pragma_table_info('users')")?
             .query_map([], |r| r.get(0))?
@@ -239,12 +240,14 @@ impl Db {
                 [],
             )?;
         }
-        let cols: Vec<String> = conn
-            .prepare("SELECT name FROM pragma_table_info('contracts')")?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        if !cols.iter().any(|c| c == "contract_address") {
-            conn.execute("ALTER TABLE contracts ADD COLUMN contract_address TEXT", [])?;
+        conn.execute(
+            "UPDATE settings SET value = 'web development, react, rust, python'
+             WHERE key = 'keywords'
+               AND value = 'web development, react, rust, python, blockchain, solidity'",
+            [],
+        )?;
+        if has_contracts_table {
+            conn.execute("DROP TABLE contracts", [])?;
         }
         let lead_cols: Vec<String> = conn
             .prepare("SELECT name FROM pragma_table_info('leads')")?
@@ -739,74 +742,6 @@ impl Db {
         Ok(())
     }
 
-    // ---------- Contracts ----------
-
-    pub fn insert_contract(&self, c: &NewContract) -> Result<i64, rusqlite::Error> {
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO contracts (client_id, client_address, freelancer_address, contract_address, title, amount_wei, currency, notes)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![
-                c.client_id,
-                c.client_address,
-                c.freelancer_address,
-                c.contract_address,
-                c.title,
-                c.amount_wei,
-                c.currency,
-                c.notes
-            ],
-        )?;
-        Ok(conn.last_insert_rowid())
-    }
-
-    pub fn list_contracts(&self) -> Result<Vec<Contract>, rusqlite::Error> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT id, client_id, client_address, freelancer_address, contract_address, title, amount_wei, currency, status, tx_hash, deployed_at, notes, created_at FROM contracts ORDER BY created_at DESC",
-        )?;
-        let rows = stmt.query_map([], contract_from_row)?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
-    }
-
-    pub fn get_contract(&self, id: i64) -> Result<Option<Contract>, rusqlite::Error> {
-        let conn = self.conn();
-        conn.query_row(
-            "SELECT id, client_id, client_address, freelancer_address, contract_address, title, amount_wei, currency, status, tx_hash, deployed_at, notes, created_at FROM contracts WHERE id = ?1",
-            params![id],
-            contract_from_row,
-        )
-        .optional()
-    }
-
-    pub fn update_contract_deployment(
-        &self,
-        id: i64,
-        status: &str,
-        tx_hash: &str,
-        contract_address: Option<&str>,
-    ) -> Result<(), rusqlite::Error> {
-        let conn = self.conn();
-        conn.execute(
-            "UPDATE contracts SET status=?1, tx_hash=?2, contract_address=?3, deployed_at=datetime('now') WHERE id=?4",
-            params![status, tx_hash, contract_address, id],
-        )?;
-        Ok(())
-    }
-
-    pub fn update_contract_status(&self, id: i64, status: &str) -> Result<(), rusqlite::Error> {
-        let conn = self.conn();
-        conn.execute(
-            "UPDATE contracts SET status=?1 WHERE id=?2",
-            params![status, id],
-        )?;
-        Ok(())
-    }
-
     // ---------- Applications ----------
 
     pub fn add_application(&self, a: &NewApplication) -> Result<i64, rusqlite::Error> {
@@ -1249,7 +1184,6 @@ impl Db {
                 (SELECT COUNT(*) FROM leads WHERE status = 'won'),
                 (SELECT COUNT(*) FROM clients),
                 (SELECT COUNT(*) FROM clients WHERE status != 'archived'),
-                (SELECT COUNT(*) FROM contracts),
                 (SELECT COUNT(*) FROM applications),
                 (SELECT COUNT(*) FROM applications WHERE status IN ('interviewed','offered','hired')),
                 (SELECT COUNT(*) FROM applications WHERE status = 'hired')",
@@ -1264,9 +1198,8 @@ impl Db {
                 r.get::<_, i64>(6)?,
                 r.get::<_, i64>(7)?,
                 r.get::<_, i64>(8)?,
-                r.get::<_, i64>(9)?,
             )),
-        ).unwrap_or((0,0,0,0,0,0,0,0,0,0));
+        ).unwrap_or((0,0,0,0,0,0,0,0,0));
         let by_source: Vec<SourceCount> = {
             let mut stmt = conn.prepare(
                 "SELECT source, COUNT(*) as c FROM leads GROUP BY source ORDER BY c DESC",
@@ -1337,10 +1270,9 @@ impl Db {
             won_leads: counts.3,
             total_clients: counts.4,
             active_clients: counts.5,
-            total_contracts: counts.6,
-            total_applications: counts.7,
-            interviewed: counts.8,
-            hired: counts.9,
+            total_applications: counts.6,
+            interviewed: counts.7,
+            hired: counts.8,
             by_source,
             top_technologies,
             due_applications,
@@ -1390,24 +1322,6 @@ fn client_from_row(row: &rusqlite::Row) -> rusqlite::Result<Client> {
         notes: row.get(13)?,
         created_at: row.get(14)?,
         updated_at: row.get(15)?,
-    })
-}
-
-fn contract_from_row(row: &rusqlite::Row) -> rusqlite::Result<Contract> {
-    Ok(Contract {
-        id: row.get(0)?,
-        client_id: row.get(1)?,
-        client_address: row.get(2)?,
-        freelancer_address: row.get(3)?,
-        contract_address: row.get(4)?,
-        title: row.get(5)?,
-        amount_wei: row.get(6)?,
-        currency: row.get(7)?,
-        status: row.get(8)?,
-        tx_hash: row.get(9)?,
-        deployed_at: row.get(10)?,
-        notes: row.get(11)?,
-        created_at: row.get(12)?,
     })
 }
 
@@ -1690,44 +1604,121 @@ mod tests {
     }
 
     #[test]
-    fn contract_status_update() {
+    fn migration_drops_empty_contracts_table_and_preserves_career_data() {
         let db = test_db();
-        let client = NewClient {
-            lead_id: None,
-            name: "Alice".into(),
-            email: None,
-            company: None,
-            country: None,
-            website: None,
-            whatsapp: None,
-            source: None,
-            linkedin: None,
-            past_work: None,
-            preferences: None,
-        };
-        let client_id = db.insert_client(&client).unwrap();
-        let c = NewContract {
-            client_id,
-            client_address: Some("0xclient".into()),
-            freelancer_address: Some("0xfreelancer".into()),
-            contract_address: None,
-            title: "Milestone 1".into(),
-            amount_wei: Some("1000000000000000000".into()),
-            currency: "ETH".into(),
-            notes: None,
-        };
-        let id = db.insert_contract(&c).unwrap();
-        db.update_contract_status(id, "funded").unwrap();
-        let contracts = db.list_contracts().unwrap();
-        assert_eq!(contracts[0].status, "funded");
+        let conn = db.conn();
+        conn.execute_batch(
+            "INSERT INTO leads (source, title) VALUES ('manual', 'Opportunity');
+             INSERT INTO clients (name) VALUES ('Alice');
+             INSERT INTO applications (lead_id) VALUES (1);
+             CREATE TABLE contracts (
+                 id INTEGER PRIMARY KEY,
+                 client_id INTEGER NOT NULL REFERENCES clients(id),
+                 title TEXT NOT NULL,
+                 amount_wei TEXT
+             );
+             UPDATE settings
+                 SET value = 'web development, react, rust, python, blockchain, solidity'
+                 WHERE key = 'keywords';",
+        )
+        .unwrap();
+
+        Db::migrate(&conn).unwrap();
+
+        let contracts_table_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'contracts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(contracts_table_count, 0);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM leads", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM clients", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM applications", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = 'keywords'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+            "web development, react, rust, python"
+        );
+    }
+
+    #[test]
+    fn migration_refuses_to_drop_nonempty_contracts_table() {
+        let db = test_db();
+        let conn = db.conn();
+        conn.execute_batch(
+            "CREATE TABLE contracts (
+                 id INTEGER PRIMARY KEY,
+                 title TEXT NOT NULL
+             );
+             INSERT INTO contracts (title) VALUES ('Legacy record');
+             UPDATE settings
+                 SET value = 'web development, react, rust, python, blockchain, solidity'
+                 WHERE key = 'keywords';",
+        )
+        .unwrap();
+
+        assert!(Db::migrate(&conn).is_err());
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM contracts", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = 'keywords'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+            "web development, react, rust, python, blockchain, solidity"
+        );
     }
 
     #[test]
     fn settings_roundtrip_and_defaults() {
         let db = test_db();
         assert!(!db.get_keywords().is_empty());
-        db.set_setting("keywords", "rust, solidity").unwrap();
-        assert_eq!(db.get_keywords(), vec!["rust".to_string(), "solidity".to_string()]);
+        assert!(!db
+            .get_keywords()
+            .iter()
+            .any(|keyword| keyword == "blockchain" || keyword == "solidity"));
+        db.set_setting("keywords", "rust, react").unwrap();
+        assert_eq!(
+            db.get_keywords(),
+            vec!["rust".to_string(), "react".to_string()]
+        );
+    }
+
+    #[test]
+    fn migration_preserves_custom_keyword_settings() {
+        let db = test_db();
+        db.set_setting("keywords", "blockchain jobs, rust").unwrap();
+        Db::migrate(&db.conn()).unwrap();
+        assert_eq!(
+            db.get_keywords(),
+            vec!["blockchain jobs".to_string(), "rust".to_string()]
+        );
     }
 
     #[test]

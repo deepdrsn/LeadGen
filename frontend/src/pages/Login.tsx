@@ -20,13 +20,12 @@ const FEATURES = [
   { icon: "leads", title: "Leads that actually fit", desc: "Scored against your skills, so the good ones float to the top." },
   { icon: "send", title: "One-click outreach", desc: "Personalised proposals, LinkedIn messages and emails." },
   { icon: "activity", title: "Application pipeline", desc: "Track saved → applied → hired in one board." },
-  { icon: "contracts", title: "On-chain escrow", desc: "Deploy escrow contracts and get paid safely." },
+  { icon: "fileText", title: "Resume & skill insights", desc: "Review your experience and spot skills to build." },
 ] as const;
 
 const FLOATING_CHIPS = [
   { icon: "leads", label: "38 new leads", tone: "from-indigo-500/20 text-indigo-300" },
   { icon: "briefcase", label: "3 interviews", tone: "from-emerald-500/20 text-emerald-300" },
-  { icon: "contracts", label: "Escrow funded", tone: "from-fuchsia-500/20 text-fuchsia-300" },
 ];
 
 export default function Login({ onSuccess }: { onSuccess?: (username: string) => void }) {
@@ -123,15 +122,15 @@ export default function Login({ onSuccess }: { onSuccess?: (username: string) =>
         <section className="hidden lg:block animate-fade-in-up">
           <span className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
             <Icon name="sparkles" className="h-3.5 w-3.5" />
-            Your freelance command center
+            Your opportunity command center
           </span>
           <h1 className="mt-6 text-5xl font-extrabold leading-tight text-white">
             Find work.<br />
-            Win clients.<br />
-            <span className="text-gradient">Get paid.</span>
+            Show your fit.<br />
+            <span className="text-gradient">Track progress.</span>
           </h1>
           <p className="mt-5 max-w-md text-lg text-slate-400">
-            One dashboard to hunt quality gigs, send outreach that lands, track interviews and close with crypto escrow.
+            Discover relevant opportunities, tailor your outreach, and manage applications from one dashboard.
           </p>
 
           <ul className="mt-9 space-y-4">
@@ -165,7 +164,7 @@ export default function Login({ onSuccess }: { onSuccess?: (username: string) =>
           <div className="mx-auto w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.05] p-7 shadow-2xl shadow-indigo-950/40 backdrop-blur-xl sm:p-9">
             <div className="mb-7 text-center">
               <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 shadow-lg shadow-indigo-500/40">
-                <Icon name="contracts" className="h-7 w-7 text-white" />
+                <Icon name="briefcase" className="h-7 w-7 text-white" />
               </div>
               <h2 className="text-2xl font-bold text-white">
                 {mode === "login" ? "Welcome back" : "Let's set you up"}

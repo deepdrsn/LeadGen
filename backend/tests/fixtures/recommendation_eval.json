@@ -1,0 +1,74 @@
+{
+  "description": "Small synthetic, manually labelled validation set. Opportunities are fictional test descriptions, not real listings. Relevant means the core role directly requires at least one profile skill and is plausible for that candidate.",
+  "k": 3,
+  "profiles": [
+    {
+      "id": "frontend_candidate",
+      "skills": ["React", "TypeScript"],
+      "location": "Kathmandu"
+    },
+    {
+      "id": "data_candidate",
+      "skills": ["Python", "SQL"],
+      "location": "Kathmandu"
+    }
+  ],
+  "opportunities": [
+    {
+      "id": "frontend_react_typescript",
+      "title": "Frontend Developer",
+      "description": "Build web interfaces with React and TypeScript.",
+      "technologies": "React, TypeScript",
+      "location": "Kathmandu"
+    },
+    {
+      "id": "frontend_react",
+      "title": "React Interface Developer",
+      "description": "Develop web interfaces with React.",
+      "technologies": "React",
+      "location": "Kathmandu"
+    },
+    {
+      "id": "data_python_sql",
+      "title": "Data Analyst",
+      "description": "Analyze datasets with Python and SQL.",
+      "technologies": "Python, SQL",
+      "location": "Kathmandu"
+    },
+    {
+      "id": "data_python",
+      "title": "Python Data Assistant",
+      "description": "Use Python to clean research datasets.",
+      "technologies": "Python",
+      "location": "Kathmandu"
+    },
+    {
+      "id": "vue_frontend",
+      "title": "Vue UI Developer",
+      "description": "Create Vue interfaces and JavaScript components.",
+      "technologies": "Vue, JavaScript",
+      "location": "Kathmandu"
+    },
+    {
+      "id": "java_backend",
+      "title": "Java Backend Engineer",
+      "description": "Build Spring services with Java.",
+      "technologies": "Java, Spring",
+      "location": "Kathmandu"
+    }
+  ],
+  "labels": [
+    { "profile_id": "frontend_candidate", "opportunity_id": "frontend_react_typescript", "relevant": true },
+    { "profile_id": "frontend_candidate", "opportunity_id": "frontend_react", "relevant": true },
+    { "profile_id": "frontend_candidate", "opportunity_id": "data_python_sql", "relevant": false },
+    { "profile_id": "frontend_candidate", "opportunity_id": "data_python", "relevant": false },
+    { "profile_id": "frontend_candidate", "opportunity_id": "vue_frontend", "relevant": false },
+    { "profile_id": "frontend_candidate", "opportunity_id": "java_backend", "relevant": false },
+    { "profile_id": "data_candidate", "opportunity_id": "frontend_react_typescript", "relevant": false },
+    { "profile_id": "data_candidate", "opportunity_id": "frontend_react", "relevant": false },
+    { "profile_id": "data_candidate", "opportunity_id": "data_python_sql", "relevant": true },
+    { "profile_id": "data_candidate", "opportunity_id": "data_python", "relevant": true },
+    { "profile_id": "data_candidate", "opportunity_id": "vue_frontend", "relevant": false },
+    { "profile_id": "data_candidate", "opportunity_id": "java_backend", "relevant": false }
+  ]
+}

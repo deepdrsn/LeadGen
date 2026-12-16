@@ -6,7 +6,7 @@
 - Phase 2 authentication foundation: implemented and verified.
 - Phase 3 resume/profile foundation: implemented and verified.
 - Phase 4 opportunity metadata and duplicate foundation: implemented.
-- Phase 5 deterministic weighted scoring foundation: implemented and tested; evaluation and profile/preference factors remain.
+- Phase 5 deterministic weighted scoring: edge cases and queue behavior tested. A small synthetic labelled fixture and Precision@K/Recall@K harness are implemented; representative evaluation remains incomplete.
 - Phase 6 application tracking and analytics: existing tracking expanded with due/status/trend analytics.
 - Phase 7 role-gated admin API foundation: implemented; the UI and final role-management workflow remain follow-up work.
 - Blockchain and escrow removal: implemented and verified; clients, leads, discovery, and applications remain in scope.
@@ -141,12 +141,11 @@ Affected areas:
 
 Work:
 
-1. Extract opportunity skills and experience requirements.
-2. Extend the implemented deterministic 75/15/10 skills/location/recency score with validated opportunity requirements and other profile factors.
-3. Return matched, missing, partial, and confidence information.
-4. Create skill-gap roadmaps.
-5. Evaluate a curated dataset with precision@K, recall@K, and relevance feedback.
-6. Only then add optional semantic similarity if practical.
+1. Expand the manually labelled fixture beyond its current 2 profiles, 6 fictional opportunities, and 12 labels; retain clear provenance and labeling guidance.
+2. Evaluate the existing scorer with Precision@K and Recall@K, then compare against a documented keyword baseline and relevance feedback.
+3. Review the evaluation results and limitations before changing ranking behavior.
+4. Do not add experience or education scoring, partial-skill inference, or semantic similarity until the evaluation is reviewed and approved.
+5. Continue skill-gap roadmaps after the recommendation evaluation has established reliable match inputs.
 
 Risks:
 

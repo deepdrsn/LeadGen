@@ -67,13 +67,13 @@ Status meanings follow the master plan:
 
 | Feature | Status | Notes |
 |---|---|---|
-| Weighted score | Implemented but needs improvement | Deterministic 0–100 score: skills (75), location (15), and posting recency (10); experience/education/preferences and curated evaluation remain |
+| Weighted score | Implemented but needs improvement | Deterministic 0–100 score: skills (75), location (15), and posting recency (10); matching is word-boundary-aware and duplicate profile skills are ignored |
 | Match explanation | Implemented but needs improvement | API exposes matched and missing skills plus location and recency factors |
 | Missing skills | Implemented but needs improvement | Match explanation identifies profile skills absent from an opportunity |
 | Partial skills | Not implemented | No compatibility normalization |
 | Education/experience weighting | Not implemented | Profile fields exist but matching does not use them |
 | Semantic similarity | Not implemented | No embeddings or semantic module |
-| Recommendation evaluation | Not implemented | No curated dataset or metrics |
+| Recommendation evaluation | Partially implemented | Synthetic fixture has 2 profiles, 6 fictional opportunities, and 12 manual labels. Test-calculated Precision@3 is 0.667 and Recall@3 is 1.000; this is a harness smoke result, not a real-world quality claim |
 | Template proposal/LinkedIn/email | Implemented but needs improvement | Offline and profile-based, but template quality is limited |
 | AI assistance | Not implemented | No optional AI API integration |
 | Editable generated content | Partially implemented | Frontend can display/copy generated text in some areas; no persisted draft workflow |
@@ -124,9 +124,12 @@ Status meanings follow the master plan:
 | Frontend unit/component tests | Fully implemented and tested | 19 tests pass |
 | Frontend build | Fully implemented and tested | TypeScript check and production build pass |
 | Contract tests | Removed | Solidity/Hardhat feature and test suite were removed |
-| Backend tests | Fully implemented and tested | 61 tests pass, including deterministic matching, score boundaries, recency checks, and stable queue recomputation |
-| Backend live runtime | Not retested in this removal stage | No live service was started for this change |
+| Backend tests | Fully implemented and tested | 64 tests pass, including no/all/partial skill matches, duplicate skills, missing location/date, future dates, score bounds, and queue stability |
+| Backend live runtime | Partially verified | `/health` returned `ok`; stored sessions were rejected and the default repository-local per-user database contains 0 opportunities. The running process may use an environment-overridden database path, so live Rescore could not be verified against its data |
+| Backend build | Blocked | `cargo build` could not replace the executable while the existing backend was running; retry after it is stopped normally |
+| Backend type-check | Fully implemented and tested | `cargo check` passed |
+| Rust formatting check | Failing baseline | `cargo fmt --check` reports broad pre-existing formatting differences; unrelated files were not reformatted |
 | Security testing | Not implemented | No automated authorization/security suite |
-| Recommendation evaluation | Not implemented | No dataset or metrics |
+| Recommendation evaluation | Partially implemented | A small synthetic manually labelled fixture and Precision@K/Recall@K calculation are tested; a larger independently reviewed dataset and baseline comparison remain |
 | API integration tests | Not implemented | No verified live API suite |
 | Academic diagrams | Documented but not implemented | Master plan requires, repository lacks them |

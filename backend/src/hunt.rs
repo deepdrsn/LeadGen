@@ -1,5 +1,6 @@
 use crate::db::Db;
 use crate::models::{Lead, NewLead};
+use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use std::io::{Cursor, Read};
@@ -105,11 +106,14 @@ impl Profile {
 /// The weights total 100 points and the result depends only on the lead/profile.
 pub fn score_lead_against_profile(lead: &Lead, profile: &Profile) -> i64 {
     let mut score = 0;
+    let mut seen_skills = HashSet::new();
     let skills: Vec<&str> = profile
         .skills
         .iter()
         .map(|skill| skill.trim())
-        .filter(|skill| !skill.is_empty())
+        .filter(|skill| {
+            !skill.is_empty() && seen_skills.insert(skill.to_lowercase())
+        })
         .collect();
 
     if !skills.is_empty() {
@@ -470,9 +474,10 @@ pub fn explain_match(lead: &Lead, profile: &Profile) -> MatchExplanation {
     .to_lowercase();
     let mut matched = Vec::new();
     let mut missing = Vec::new();
+    let mut seen_skills = HashSet::new();
     for skill in &profile.skills {
         let normalized = skill.trim();
-        if normalized.is_empty() {
+        if normalized.is_empty() || !seen_skills.insert(normalized.to_lowercase()) {
             continue;
         }
         if contains_skill(&text, normalized) {
@@ -687,6 +692,55 @@ fn display_source(source: &str) -> &str {
 mod tests {
     use super::*;
     use crate::db::Db;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct EvaluationDataset {
+        k: usize,
+        profiles: Vec<EvaluationProfile>,
+        opportunities: Vec<EvaluationOpportunity>,
+        labels: Vec<EvaluationLabel>,
+    }
+
+    #[derive(Deserialize)]
+    struct EvaluationProfile {
+        id: String,
+        skills: Vec<String>,
+        location: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct EvaluationOpportunity {
+        id: String,
+        title: String,
+        description: String,
+        technologies: String,
+        location: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct EvaluationLabel {
+        profile_id: String,
+        opportunity_id: String,
+        relevant: bool,
+    }
+
+    fn precision_at_k(relevance: &[bool], k: usize) -> Option<f64> {
+        if k == 0 || relevance.len() < k {
+            return None;
+        }
+        let hits = relevance.iter().take(k).filter(|&&relevant| relevant).count();
+        Some(hits as f64 / k as f64)
+    }
+
+    fn recall_at_k(relevance: &[bool], k: usize) -> Option<f64> {
+        let total_relevant = relevance.iter().filter(|&&relevant| relevant).count();
+        if total_relevant == 0 || relevance.len() < k || k == 0 {
+            return None;
+        }
+        let hits = relevance.iter().take(k).filter(|&&relevant| relevant).count();
+        Some(hits as f64 / total_relevant as f64)
+    }
 
     fn profile() -> Profile {
         Profile {
@@ -781,6 +835,69 @@ mod tests {
     }
 
     #[test]
+    fn scoring_handles_no_match_partial_match_and_duplicate_skills() {
+        let profile = Profile {
+            skills: vec!["React".into(), "TypeScript".into()],
+            location: None,
+            ..profile()
+        };
+        let no_match = Lead {
+            title: "Accountant".into(),
+            description: "Prepare annual financial statements.".into(),
+            location: None,
+            technologies: None,
+            posted_date: None,
+            ..lead()
+        };
+        assert_eq!(score_lead_against_profile(&no_match, &profile), 0);
+
+        let partial_match = Lead {
+            title: "React developer".into(),
+            description: "Build React applications.".into(),
+            location: None,
+            technologies: None,
+            posted_date: None,
+            ..lead()
+        };
+        let unique_score = score_lead_against_profile(&partial_match, &profile);
+        assert_eq!(unique_score, 38);
+
+        let duplicate_profile = Profile {
+            skills: vec![
+                "React".into(),
+                "react".into(),
+                "TypeScript".into(),
+                "TypeScript".into(),
+            ],
+            ..profile.clone()
+        };
+        let explanation = explain_match(&partial_match, &duplicate_profile);
+        assert_eq!(score_lead_against_profile(&partial_match, &duplicate_profile), unique_score);
+        assert_eq!(explanation.matched_skills, vec!["React"]);
+        assert_eq!(explanation.missing_skills, vec!["TypeScript"]);
+    }
+
+    #[test]
+    fn full_skill_match_without_location_or_posting_date_scores_seventy_five() {
+        let profile = Profile {
+            skills: vec!["React".into(), "TypeScript".into()],
+            location: None,
+            ..profile()
+        };
+        let lead = Lead {
+            title: "React TypeScript developer".into(),
+            description: "Build interfaces with React and TypeScript.".into(),
+            location: None,
+            technologies: Some("React, TypeScript".into()),
+            posted_date: None,
+            ..lead()
+        };
+        let score = score_lead_against_profile(&lead, &profile);
+        assert_eq!(score, 75);
+        assert!((0..=100).contains(&score));
+    }
+
+    #[test]
     fn future_posting_dates_do_not_receive_recency_points() {
         let today = chrono::Utc::now().date_naive();
         let future = (today + chrono::Duration::days(1)).to_string();
@@ -789,6 +906,92 @@ mod tests {
         assert!(!posted_recently(&future));
         assert!(posted_recently(&recent));
         assert!(!posted_recently(&old));
+    }
+
+    #[test]
+    fn manually_labelled_dataset_reports_precision_and_recall_at_k() {
+        let dataset: EvaluationDataset = serde_json::from_str(include_str!(
+            "../tests/fixtures/recommendation_eval.json"
+        ))
+        .unwrap();
+        let mut total_hits = 0usize;
+        let mut total_relevant = 0usize;
+        let mut selected = 0usize;
+
+        for candidate in &dataset.profiles {
+            let profile = Profile {
+                skills: candidate.skills.clone(),
+                location: candidate.location.clone(),
+                ..profile()
+            };
+            let mut ranked: Vec<(&EvaluationOpportunity, i64)> = dataset
+                .opportunities
+                .iter()
+                .map(|opportunity| {
+                    let lead = Lead {
+                        id: 0,
+                        source: "synthetic-evaluation".into(),
+                        title: opportunity.title.clone(),
+                        description: opportunity.description.clone(),
+                        url: format!("synthetic://{}", opportunity.id),
+                        budget: None,
+                        budget_min: None,
+                        budget_max: None,
+                        currency: None,
+                        location: opportunity.location.clone(),
+                        technologies: Some(opportunity.technologies.clone()),
+                        client_name: None,
+                        posted_date: None,
+                        status: "new".into(),
+                        score: 0,
+                        notes: None,
+                        created_at: String::new(),
+                    };
+                    (opportunity, score_lead_against_profile(&lead, &profile))
+                })
+                .collect();
+            ranked.sort_by(|(a, score_a), (b, score_b)| {
+                score_b.cmp(score_a).then_with(|| a.id.cmp(&b.id))
+            });
+
+            let relevance: Vec<bool> = ranked
+                .iter()
+                .map(|(opportunity, _)| {
+                    dataset.labels.iter().any(|label| {
+                        label.profile_id == candidate.id
+                            && label.opportunity_id == opportunity.id
+                            && label.relevant
+                    })
+                })
+                .collect();
+            assert!(ranked.iter().all(|(_, score)| (0..=100).contains(score)));
+            let precision = precision_at_k(&relevance, dataset.k).unwrap();
+            let recall = recall_at_k(&relevance, dataset.k).unwrap();
+            let hits = relevance
+                .iter()
+                .take(dataset.k)
+                .filter(|&&relevant| relevant)
+                .count();
+            total_hits += hits;
+            total_relevant += relevance.iter().filter(|&&relevant| relevant).count();
+            selected += dataset.k;
+            assert!((precision - (2.0 / 3.0)).abs() < f64::EPSILON);
+            assert_eq!(recall, 1.0);
+        }
+
+        let precision_at_k = total_hits as f64 / selected as f64;
+        let recall_at_k = total_hits as f64 / total_relevant as f64;
+        println!(
+            "synthetic manually labelled evaluation: profiles={}, opportunities={}, labels={}, k={}, precision_at_k={:.3}, recall_at_k={:.3}",
+            dataset.profiles.len(),
+            dataset.opportunities.len(),
+            dataset.labels.len(),
+            dataset.k,
+            precision_at_k,
+            recall_at_k
+        );
+        assert!((precision_at_k - (2.0 / 3.0)).abs() < f64::EPSILON);
+        assert_eq!(recall_at_k, 1.0);
     }
 
     #[test]

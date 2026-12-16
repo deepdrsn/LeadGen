@@ -425,7 +425,7 @@ impl Db {
                 l.technologies,
                 l.client_name,
                 l.posted_date,
-                score_lead(l),
+                0,
             ],
         )?;
         Ok(true)
@@ -589,7 +589,7 @@ impl Db {
                 Err(_) => return,
             };
             for row in &leads {
-                let score = crate::hunt::score_lead_against_profile(0, row, profile);
+                let score = crate::hunt::score_lead_against_profile(row, profile);
                 let _ = score_stmt.execute(params![score, row.id]);
                 let _ = queue_stmt.execute(params![score >= threshold, row.id]);
             }
@@ -1365,50 +1365,6 @@ fn resume_from_row(row: &rusqlite::Row) -> rusqlite::Result<Resume> {
     })
 }
 
-fn score_lead(l: &NewLead) -> i64 {
-    let mut score = 0;
-    if l.budget_min.is_some() || l.budget_max.is_some() {
-        score += 20;
-    }
-    if let Some(budget) = &l.budget {
-        score += 10;
-        if let Some(v) = parse_budget_number(budget) {
-    if v >= 1000.0 {
-        score += 20;
-    } else if v >= 500.0 {
-        score += 10;
-    }
-}
-    }
-    if l.client_name.is_some() {
-        score += 10;
-    }
-    if l.location.is_some() {
-        score += 5;
-    }
-    if let Some(tech) = &l.technologies {
-        let t = tech.to_lowercase();
-        for kw in ["urgent", "asap", "immediately", "today", "now"] {
-            if t.contains(kw) {
-                score += 5;
-            }
-        }
-    }
-    score
-}
-
-fn parse_budget_number(budget: &str) -> Option<f64> {
-    let cleaned: String = budget
-        .chars()
-        .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
-        .collect();
-    let parts: Vec<&str> = cleaned.split('-').collect();
-    if let Some(last) = parts.last() {
-        return last.trim().parse::<f64>().ok();
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1444,19 +1400,14 @@ mod tests {
     }
 
     #[test]
-    fn scores_leads() {
-        let l = sample_lead();
-        assert!(score_lead(&l) > 0);
-        let empty = NewLead {
-            budget: None,
-            budget_min: None,
-            budget_max: None,
-            client_name: None,
-            location: None,
-            technologies: None,
-            ..sample_lead()
-        };
-        assert_eq!(score_lead(&empty), 0);
+    fn new_leads_start_unscored_until_compared_with_a_profile() {
+        let db = test_db();
+        assert!(db.insert_lead(&sample_lead()).unwrap());
+        let lead_id = db
+            .lead_id_by_url("https://upwork.com/jobs/~test")
+            .unwrap()
+            .unwrap();
+        assert_eq!(db.get_lead(lead_id).unwrap().unwrap().score, 0);
     }
 
     #[test]
@@ -1508,6 +1459,42 @@ mod tests {
         let q = db.list_queued_leads().unwrap();
         assert_eq!(q.len(), 1);
         assert_eq!(q[0].id, id);
+    }
+
+    #[test]
+    fn full_skill_fit_reaches_default_queue_threshold_and_rescoring_is_stable() {
+        let db = test_db();
+        assert!(db.insert_lead(&sample_lead()).unwrap());
+        let lead_id = db.lead_id_by_url("https://upwork.com/jobs/~test").unwrap().unwrap();
+        let profile = crate::hunt::Profile {
+            name: None,
+            title: None,
+            email: None,
+            location: None,
+            rate: None,
+            skills: vec!["React".into()],
+            experience: None,
+            availability: None,
+            bio: None,
+            portfolio: None,
+            linkedin: None,
+            github: None,
+            upwork: None,
+            fiverr: None,
+            freelancer: None,
+            twitter: None,
+            website: None,
+            education: None,
+            certifications: None,
+        };
+
+        db.recompute_queued(&profile, 75);
+        assert_eq!(db.get_lead(lead_id).unwrap().unwrap().score, 75);
+        assert_eq!(db.list_queued_leads().unwrap()[0].id, lead_id);
+
+        db.recompute_queued(&profile, 75);
+        assert_eq!(db.get_lead(lead_id).unwrap().unwrap().score, 75);
+        assert_eq!(db.list_queued_leads().unwrap()[0].id, lead_id);
     }
 
     #[test]

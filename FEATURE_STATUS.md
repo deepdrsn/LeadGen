@@ -67,7 +67,7 @@ Status meanings follow the master plan:
 
 | Feature | Status | Notes |
 |---|---|---|
-| Weighted score | Partially implemented | Skills, location and recency only |
+| Weighted score | Implemented but needs improvement | Deterministic 0–100 score: skills (75), location (15), and posting recency (10); experience/education/preferences and curated evaluation remain |
 | Match explanation | Implemented but needs improvement | API exposes matched and missing skills plus location and recency factors |
 | Missing skills | Implemented but needs improvement | Match explanation identifies profile skills absent from an opportunity |
 | Partial skills | Not implemented | No compatibility normalization |
@@ -124,7 +124,7 @@ Status meanings follow the master plan:
 | Frontend unit/component tests | Fully implemented and tested | 19 tests pass |
 | Frontend build | Fully implemented and tested | TypeScript check and production build pass |
 | Contract tests | Removed | Solidity/Hardhat feature and test suite were removed |
-| Backend tests | Fully implemented and tested | 56 tests pass, including SQLite migration, safety guards, and retained opportunity parsing |
+| Backend tests | Fully implemented and tested | 61 tests pass, including deterministic matching, score boundaries, recency checks, and stable queue recomputation |
 | Backend live runtime | Not retested in this removal stage | No live service was started for this change |
 | Security testing | Not implemented | No automated authorization/security suite |
 | Recommendation evaluation | Not implemented | No dataset or metrics |

@@ -75,7 +75,7 @@ Protected (require `Authorization: Bearer <token>`):
 ## Job-hunt pipeline
 
 1. **Gather** — run a scrape (Indeed RSS is reliable; Upwork/Fiverr/Freelancer block bots, so use import or manual) or paste any job/URL into **Import URL**.
-2. **Score** — fill **Settings → My profile** (skills, location, rate) and hit **Rescore** on the Leads page. Leads are ranked 0–100 by skill overlap + location + recency.
+2. **Score** — fill **Settings → My profile** (skills and location) and hit **Rescore** on the Leads page. Scores are deterministic: skill overlap contributes up to 75 points, location up to 15, and postings from the last 14 days up to 10. Only profile fit contributes to the score; listing completeness and budget do not.
 3. **Outreach** — open any lead and **Generate outreach** to get a copy-paste proposal, LinkedIn message, and email drafted from your profile.
 4. **Track** — on any lead, **Track application** promotes it into the Applications page where you move it through saved → applied → replied → interviewed → offered → hired, with follow-up nudges and notes.
 5. **Manage clients** — convert won leads to client records and maintain client details separately from the application pipeline.

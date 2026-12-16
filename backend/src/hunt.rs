@@ -101,13 +101,18 @@ impl Profile {
 
 // Scoring
 
-/// Score a lead against the user profile (skills overlap + signals), 0–100.
-/// Kept pure so it's easy to unit test.
-pub fn score_lead_against_profile(score: i64, lead: &Lead, profile: &Profile) -> i64 {
-    let mut s = score;
+/// Score a lead against the user profile using skills, location, and recency.
+/// The weights total 100 points and the result depends only on the lead/profile.
+pub fn score_lead_against_profile(lead: &Lead, profile: &Profile) -> i64 {
+    let mut score = 0;
+    let skills: Vec<&str> = profile
+        .skills
+        .iter()
+        .map(|skill| skill.trim())
+        .filter(|skill| !skill.is_empty())
+        .collect();
 
-    // Skills overlap: the strongest driver of fit.
-    if !profile.skills.is_empty() {
+    if !skills.is_empty() {
         let text = format!(
             "{} {} {}",
             lead.title,
@@ -115,44 +120,56 @@ pub fn score_lead_against_profile(score: i64, lead: &Lead, profile: &Profile) ->
             lead.technologies.as_deref().unwrap_or("")
         )
         .to_lowercase();
-        let mut matched = 0usize;
-        for skill in &profile.skills {
-            let sk = skill.trim().to_lowercase();
-            if !sk.is_empty() && (text.contains(&sk) || skill_substring(&sk, &text)) {
-                matched += 1;
-            }
-        }
-        let fraction = matched as f64 / profile.skills.len() as f64;
-        // up to +45 points for strong skills match
-        s += (fraction * 45.0).round() as i64;
+        let matched = skills
+            .iter()
+            .filter(|skill| contains_skill(&text, skill))
+            .count();
+        score += (matched as f64 / skills.len() as f64 * 75.0).round() as i64;
     }
 
-    // Location fit (remote-friendly or exact location match).
+    // Location contributes up to 15 points.
     if let Some(loc) = &lead.location {
         let l = loc.to_lowercase();
         if l.contains("remote") {
-            s += 10;
-        } else if let Some(pl) = profile.location.as_deref() {
+            score += 15;
+        } else if let Some(pl) = profile
+            .location
+            .as_deref()
+            .map(str::trim)
+            .filter(|location| !location.is_empty())
+        {
             if l.contains(&pl.to_lowercase()) {
-                s += 10;
+                score += 15;
             }
         }
     }
 
-    // Recency bonus.
+    // A posting from the last 14 days contributes up to 10 points.
     if let Some(pd) = &lead.posted_date {
         if posted_recently(pd) {
-            s += 5;
+            score += 10;
         }
     }
 
-    s.clamp(0, 100)
+    score.clamp(0, 100)
 }
 
-fn skill_substring(skill: &str, text: &str) -> bool {
-    // e.g. "react.js" vs "react"
-    let stem: String = skill.chars().filter(|c| c.is_alphanumeric()).collect();
-    stem.len() >= 2 && text.contains(&stem)
+fn contains_skill(text: &str, skill: &str) -> bool {
+    let skill = skill.to_lowercase();
+    text.match_indices(&skill).any(|(start, matched)| {
+        let end = start + matched.len();
+        let starts_at_word_boundary = text[..start]
+            .chars()
+            .next_back()
+            .map(|c| !c.is_alphanumeric())
+            .unwrap_or(true);
+        let ends_at_word_boundary = text[end..]
+            .chars()
+            .next()
+            .map(|c| !c.is_alphanumeric())
+            .unwrap_or(true);
+        starts_at_word_boundary && ends_at_word_boundary
+    })
 }
 
 fn posted_recently(date: &str) -> bool {
@@ -164,12 +181,12 @@ fn posted_recently(date: &str) -> bool {
         .or_else(|_| chrono::DateTime::parse_from_rfc3339(date).map(|d| d.with_timezone(&chrono::Utc)));
     if let Ok(ts) = parsed {
         let age = now.signed_duration_since(ts);
-        return age.num_days() <= 14;
+        return age >= chrono::Duration::zero() && age <= chrono::Duration::days(14);
     }
     // last-ditch: try date-only "YYYY-MM-DD"
     if let Ok(d) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") {
         let age = now.date_naive().signed_duration_since(d);
-        return age.num_days() <= 14;
+        return (0..=14).contains(&age.num_days());
     }
     false
 }
@@ -454,11 +471,11 @@ pub fn explain_match(lead: &Lead, profile: &Profile) -> MatchExplanation {
     let mut matched = Vec::new();
     let mut missing = Vec::new();
     for skill in &profile.skills {
-        let normalized = skill.trim().to_lowercase();
+        let normalized = skill.trim();
         if normalized.is_empty() {
             continue;
         }
-        if text.contains(&normalized) || skill_substring(&normalized, &text) {
+        if contains_skill(&text, normalized) {
             matched.push(skill.trim().to_string());
         } else {
             missing.push(skill.trim().to_string());
@@ -482,7 +499,7 @@ pub fn explain_match(lead: &Lead, profile: &Profile) -> MatchExplanation {
         .map(posted_recently)
         .unwrap_or(false);
     MatchExplanation {
-        score: score_lead_against_profile(0, lead, profile),
+        score: score_lead_against_profile(lead, profile),
         matched_skills: matched,
         missing_skills: missing,
         location_match,
@@ -721,10 +738,57 @@ mod tests {
     fn scores_skills_overlap() {
         let p = profile();
         let l = lead();
-        let s = score_lead_against_profile(0, &l, &p);
+        let s = score_lead_against_profile(&l, &p);
         // React (1 of 3 skills) + Remote should score above zero and below max.
         assert!(s > 20, "expected decent score, got {}", s);
         assert!(s <= 100);
+    }
+
+    #[test]
+    fn full_weighted_match_reaches_one_hundred_and_is_repeatable() {
+        let profile = profile();
+        let lead = Lead {
+            title: "React Rust Python role".into(),
+            description: "Use React, Rust, and Python.".into(),
+            technologies: Some("React, Rust, Python".into()),
+            location: Some("Remote".into()),
+            posted_date: Some(chrono::Utc::now().to_rfc3339()),
+            ..lead()
+        };
+        let score = score_lead_against_profile(&lead, &profile);
+        assert_eq!(score, 100);
+        assert_eq!(score_lead_against_profile(&lead, &profile), score);
+    }
+
+    #[test]
+    fn skill_matching_respects_word_boundaries() {
+        let profile = Profile {
+            skills: vec!["AI".into()],
+            ..profile()
+        };
+        let lead = Lead {
+            title: "Maintain data tools".into(),
+            description: "Maintain existing software and integrations.".into(),
+            location: None,
+            technologies: None,
+            posted_date: None,
+            ..lead()
+        };
+        let explanation = explain_match(&lead, &profile);
+        assert_eq!(explanation.score, 0);
+        assert!(explanation.matched_skills.is_empty());
+        assert_eq!(explanation.missing_skills, vec!["AI"]);
+    }
+
+    #[test]
+    fn future_posting_dates_do_not_receive_recency_points() {
+        let today = chrono::Utc::now().date_naive();
+        let future = (today + chrono::Duration::days(1)).to_string();
+        let recent = (today - chrono::Duration::days(14)).to_string();
+        let old = (today - chrono::Duration::days(15)).to_string();
+        assert!(!posted_recently(&future));
+        assert!(posted_recently(&recent));
+        assert!(!posted_recently(&old));
     }
 
     #[test]
@@ -736,7 +800,7 @@ mod tests {
             technologies: Some("React, Rust, Python".into()),
             ..lead()
         };
-        let s = score_lead_against_profile(0, &l, &p);
+        let s = score_lead_against_profile(&l, &p);
         assert!(s >= 50, "expected high score, got {}", s);
     }
 
@@ -749,8 +813,8 @@ mod tests {
             technologies: Some("Excel".into()),
             ..lead()
         };
-        let s = score_lead_against_profile(0, &l, &p);
-        assert!(s < 15, "expected low score, got {}", s);
+        let s = score_lead_against_profile(&l, &p);
+        assert!(s <= 15, "expected low score, got {}", s);
     }
 
     #[test]

@@ -468,20 +468,20 @@ async fn import_lead_url(
     }))
 }
 
-/// Recompute every lead's fit score against the user's profile. Returns how
-/// many leads were updated.
+/// Recompute every lead's fit score from the current lead/profile data.
 async fn rescore_leads(Extension(db): Extension<Db>) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     let profile = hunt::Profile::from_db(&db);
     let leads = db.list_leads(None, None, None, 10000).map_err(rusqlite_err)?;
+    let threshold = db.auto_queue_threshold();
     let mut updated = 0i64;
     for lead in &leads {
-        // Rescore from scratch: use hunt score (profile fit) as the base (skills
-        // + signals), which is what matters most for job hunting.
-        let s = hunt::score_lead_against_profile(lead.score, lead, &profile);
+        let s = hunt::score_lead_against_profile(lead, &profile);
         if s != lead.score {
             db.update_lead_score(lead.id, s).map_err(rusqlite_err)?;
             updated += 1;
         }
+        db.set_lead_queued(lead.id, s >= threshold)
+            .map_err(rusqlite_err)?;
     }
     Ok(Json(serde_json::json!({ "message": "leads rescored", "updated": updated })))
 }
@@ -1065,5 +1065,59 @@ mod tests {
         assert!(!password_error("password").is_some());
         assert!(password_error("short").is_some());
         assert!(password_error(&"a".repeat(129)).is_some());
+    }
+
+    #[tokio::test]
+    async fn rescore_is_stable_and_refreshes_the_high_fit_queue() {
+        let db = Db::new(":memory:").unwrap();
+        let profile = hunt::Profile {
+            name: None,
+            title: None,
+            email: None,
+            location: None,
+            rate: None,
+            skills: vec!["React".into()],
+            experience: None,
+            availability: None,
+            bio: None,
+            portfolio: None,
+            linkedin: None,
+            github: None,
+            upwork: None,
+            fiverr: None,
+            freelancer: None,
+            twitter: None,
+            website: None,
+            education: None,
+            certifications: None,
+        };
+        profile.save(&db).unwrap();
+        db.set_setting("auto_queue_threshold", "75").unwrap();
+        let lead = NewLead {
+            source: "manual".into(),
+            title: "React developer".into(),
+            description: "Build React applications".into(),
+            url: "https://example.com/react-job".into(),
+            budget: None,
+            budget_min: None,
+            budget_max: None,
+            currency: None,
+            location: None,
+            technologies: Some("React".into()),
+            client_name: None,
+            posted_date: None,
+        };
+        db.insert_lead(&lead).unwrap();
+        let lead_id = db.lead_id_by_url(&lead.url).unwrap().unwrap();
+
+        let first = rescore_leads(Extension(db.clone())).await.unwrap();
+        assert_eq!(first.0["updated"], 1);
+        assert_eq!(db.get_lead(lead_id).unwrap().unwrap().score, 75);
+        assert_eq!(db.list_queued_leads().unwrap()[0].id, lead_id);
+
+        let second = rescore_leads(Extension(db.clone())).await.unwrap();
+        assert_eq!(second.0["updated"], 0);
+        assert_eq!(db.get_lead(lead_id).unwrap().unwrap().score, 75);
+        assert_eq!(db.list_queued_leads().unwrap()[0].id, lead_id);
     }
 }

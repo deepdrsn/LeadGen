@@ -176,7 +176,7 @@ fn queue_if_fit(db: &Db, lead: &NewLead, profile: &hunt::Profile, threshold: i64
     let Ok(Some(full)) = db.get_lead(id) else {
         return;
     };
-    let s = hunt::score_lead_against_profile(0, &full, profile);
+    let s = hunt::score_lead_against_profile(&full, profile);
     if s != full.score {
         let _ = db.update_lead_score(id, s);
     }

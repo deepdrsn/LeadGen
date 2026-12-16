@@ -72,7 +72,8 @@ Public RSS/APIs/manual sources
 ### `hunt.rs`
 
 - Stores profile settings.
-- Scores leads by skill overlap, location, and recency.
+- Computes deterministic 0–100 profile-fit scores: skills (75 points), location (15), and posting recency (10).
+- Explains matches with matched/missing skills and location/recency signals.
 - Generates template proposal, LinkedIn, and email outreach.
 - Contains LinkedIn OAuth helper functions.
 
@@ -202,19 +203,16 @@ SQLite
 
 ## 9. Matching engine design
 
-Use a pure Rust matching module that accepts a candidate profile and opportunity and returns:
+The current pure Rust keyword scorer accepts a candidate profile and opportunity. Its score is rebuilt from the inputs each time: up to 75 points for skill overlap, 15 for location, and 10 for posting within the last 14 days. Listing completeness and budget are not match factors. Skill matches use word boundaries, and future posting dates do not receive freshness points.
+
+The scorer and explanation currently return:
 
 - Numeric score.
 - Matched skills.
 - Missing skills.
-- Partial matches.
-- Experience result.
-- Education result.
-- Location result.
-- Employment-preference result.
-- Human-readable factor breakdown.
+- Boolean location and recency matches.
 
-Keep keyword and semantic implementations behind one trait/interface so their quality can be evaluated.
+Partial-skill aliases, experience/education weighting, employment preferences, and curated recommendation evaluation remain future work. Keep keyword and semantic implementations behind a shared interface if semantic matching is later added.
 
 ## 10. Legacy schema migration
 

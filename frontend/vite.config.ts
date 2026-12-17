@@ -2,12 +2,13 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-const backend = "http://localhost:8080";
+const backend = "http://127.0.0.1:8081";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
+    host: "127.0.0.1",
     proxy: {
       "/health": backend,
       "/login": backend,
@@ -22,6 +23,7 @@ export default defineConfig({
       "/linkedin": backend,
       "/settings": backend,
       "/scrape": backend,
+      "/resumes": backend,
     },
   },
   test: {

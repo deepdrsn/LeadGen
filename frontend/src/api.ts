@@ -5,6 +5,7 @@ import type {
   ApplyKit,
   AutoUpdateSettings,
   Client,
+  LeadFilters,
   KeywordSetting,
   Lead,
   MatchExplanation,
@@ -14,8 +15,10 @@ import type {
   OutreachDraft,
   Profile,
   OpportunityMetadata,
+  RecommendationEvaluation,
   Resume,
   ScrapeResponse,
+  SkillGapReport,
   Stats,
 } from "./types";
 
@@ -84,23 +87,41 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 20000): 
 
 export const api = {
   login: (username: string, password: string) =>
-    request<{ token: string; username: string }>("/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+    request<{ token: string; username: string; role?: string }>("/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   register: (username: string, password: string) =>
-    request<{ token: string; username: string; message?: string }>("/register", {
+    request<{ token: string; username: string; role?: string; message?: string }>("/register", {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ message?: string }>("/auth/logout", { method: "POST" }),
-  authStatus: () => request<{ authenticated: boolean; username: string | null }>("/auth/status"),
+  authStatus: () => request<{ authenticated: boolean; username: string | null; role?: string | null }>("/auth/status"),
+  refreshSession: () => request<{ message: string; expires_at: number }>("/auth/refresh", { method: "POST" }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<ApiMessage & { token: string }>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+  createRecoveryKey: () =>
+    request<{ recovery_key: string; message: string }>("/auth/recovery-key", { method: "POST" }),
+  recoverPassword: (username: string, recovery_key: string, new_password: string) =>
+    request<{ token: string; username: string; role?: string; message?: string }>("/auth/recover-password", {
+      method: "POST",
+      body: JSON.stringify({ username, recovery_key, new_password }),
+    }),
 
   stats: () => request<Stats>("/stats"),
 
-  listLeads(params?: { source?: string; status?: string; q?: string; limit?: number }) {
+  listLeads(params?: LeadFilters) {
     const qs = new URLSearchParams();
     if (params?.source) qs.set("source", params.source);
     if (params?.status) qs.set("status", params.status);
     if (params?.q) qs.set("q", params.q);
     if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.location_scope) qs.set("location_scope", params.location_scope);
+    if (params?.location) qs.set("location", params.location);
+    if (params?.employment_type) qs.set("employment_type", params.employment_type);
+    if (params?.verification_status) qs.set("verification_status", params.verification_status);
+    if (params?.min_score !== undefined) qs.set("min_score", String(params.min_score));
     const suffix = qs.size ? `?${qs.toString()}` : "";
     return request<Lead[]>(`/leads${suffix}`);
   },
@@ -124,6 +145,10 @@ export const api = {
     request<ApiMessage>("/leads/import", { method: "POST", body: JSON.stringify({ url }) }),
   rescoreLeads: () => request<{ message: string; updated: number }>("/leads/rescore", { method: "POST" }),
   leadMatch: (id: number) => request<MatchExplanation>(`/leads/${id}/match`),
+  leadSkillGap: (id: number) => request<SkillGapReport>(`/leads/${id}/skill-gap`),
+  skillGapSummary: () => request<SkillGapReport>("/skill-gap/summary"),
+  evaluateRecommendations: () =>
+    request<RecommendationEvaluation>("/recommendations/evaluate"),
   getOpportunityMetadata: (id: number) =>
     request<OpportunityMetadata>(`/leads/${id}/metadata`),
   updateOpportunityMetadata: (
@@ -232,6 +257,27 @@ export const api = {
   },
   deleteResume: (id: number) =>
     request<ApiMessage>(`/resumes/${id}`, { method: "DELETE" }),
+  reviewResume: (
+    id: number,
+    payload: {
+      skills: string[];
+      education: string[];
+      experience: string[];
+      certifications: string[];
+      projects: string[];
+      summary?: string;
+      confirmed: boolean;
+    },
+  ) =>
+    request<Resume>(`/resumes/${id}/review`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  applyResumeToProfile: (id: number, overwrite = false) =>
+    request<Profile>(`/resumes/${id}/apply-to-profile`, {
+      method: "POST",
+      body: JSON.stringify({ overwrite }),
+    }),
 
   getLinkedinSettings: () =>
     request<{ client_id: string; client_secret_set: boolean; redirect_uri: string }>("/settings/linkedin"),

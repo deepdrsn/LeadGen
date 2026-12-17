@@ -62,6 +62,11 @@ const EMPTY_PROFILE: Profile = {
   website: null,
   education: null,
   certifications: null,
+  preferred_categories: [],
+  preferred_employment_types: [],
+  preferred_locations: [],
+  remote_preference: null,
+  entry_level_ok: false,
 };
 
 interface Msg {

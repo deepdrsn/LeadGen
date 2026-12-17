@@ -4,8 +4,8 @@ import Button from "../components/Button";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
 
-type Mode = "login" | "register";
-type Field = "username" | "password" | "confirm";
+type Mode = "login" | "register" | "recover";
+type Field = "username" | "password" | "confirm" | "recoveryKey";
 type FieldErrors = Partial<Record<Field, string>>;
 
 function validUsername(name: string): string | undefined {
@@ -28,11 +28,12 @@ const FLOATING_CHIPS = [
   { icon: "briefcase", label: "3 interviews", tone: "from-emerald-500/20 text-emerald-300" },
 ];
 
-export default function Login({ onSuccess }: { onSuccess?: (username: string) => void }) {
+export default function Login({ onSuccess }: { onSuccess?: (username: string, role?: string) => void }) {
   const [mode, setMode] = useState<Mode>("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [recoveryKey, setRecoveryKey] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -41,16 +42,21 @@ export default function Login({ onSuccess }: { onSuccess?: (username: string) =>
   const switchMode = (next: Mode) => {
     setMode(next);
     setConfirm("");
+    setRecoveryKey("");
     setErrors({});
   };
 
   const fieldError = (field: Field): string | undefined => {
     if (field === "username") return validUsername(username.trim());
+    if (field === "recoveryKey") {
+      if (mode === "recover" && !recoveryKey.trim()) return "Recovery key is required";
+      return undefined;
+    }
     if (field === "password") {
       if (!password) return "Password is required";
-      if (mode === "register" && password.length < 8)
+      if ((mode === "register" || mode === "recover") && password.length < 8)
         return "Password must be at least 8 characters";
-      if (mode === "register" && password.length > 128)
+      if ((mode === "register" || mode === "recover") && password.length > 128)
         return "Password must be at most 128 characters";
       return undefined;
     }
@@ -73,18 +79,23 @@ export default function Login({ onSuccess }: { onSuccess?: (username: string) =>
       username: fieldError("username"),
       password: fieldError("password"),
       confirm: fieldError("confirm"),
+      recoveryKey: fieldError("recoveryKey"),
     };
     setErrors(errs);
     if (Object.values(errs).some(Boolean)) return;
 
     setBusy(true);
     try {
-      const { token, username: uname } =
+      const res =
         mode === "login"
           ? await api.login(username.trim(), password)
-          : await api.register(username.trim(), password);
-      auth.setToken(token);
-      onSuccess?.(uname);
+          : mode === "register"
+            ? await api.register(username.trim(), password)
+            : await api.recoverPassword(username.trim(), recoveryKey.trim(), password);
+      auth.setToken(res.token);
+      if (mode === "recover") notify("Password reset successful");
+      if (res.role) onSuccess?.(res.username, res.role);
+      else onSuccess?.(res.username);
     } catch (e) {
       notify(e instanceof Error ? e.message : "Something went wrong", "error");
     } finally {
@@ -167,12 +178,18 @@ export default function Login({ onSuccess }: { onSuccess?: (username: string) =>
                 <Icon name="briefcase" className="h-7 w-7 text-white" />
               </div>
               <h2 className="text-2xl font-bold text-white">
-                {mode === "login" ? "Welcome back" : "Let's set you up"}
+                {mode === "login"
+                  ? "Welcome back"
+                  : mode === "register"
+                    ? "Let's set you up"
+                    : "Recover access"}
               </h2>
               <p className="mt-1 text-sm text-slate-400">
                 {mode === "login"
                   ? "Log in to pick up where you left off"
-                  : "Create an account — your data stays private to you"}
+                  : mode === "register"
+                    ? "Create an account — your data stays private to you"
+                    : "Reset your password using your saved single-use recovery key"}
               </p>
             </div>
 
@@ -233,9 +250,37 @@ export default function Login({ onSuccess }: { onSuccess?: (username: string) =>
                 )}
               </div>
 
+              {mode === "recover" && (
+                <div>
+                  <label className={label} htmlFor="login-recoveryKey">
+                    Recovery key
+                  </label>
+                  <div className="relative">
+                    <input
+                      {...fieldProps("recoveryKey")}
+                      type="text"
+                      value={recoveryKey}
+                      onChange={(e) => {
+                        setRecoveryKey(e.target.value);
+                        clearError("recoveryKey");
+                      }}
+                      onBlur={() => invalidate("recoveryKey")}
+                      className={inputCls(!!errors.recoveryKey)}
+                      placeholder="LG-XXXX-XXXX-XXXX"
+                    />
+                    <Icon name="lock" className={`${inputIcon} h-4 w-4`} />
+                  </div>
+                  {errors.recoveryKey && (
+                    <p id="login-recoveryKey-error" role="alert" className={errorCls}>
+                      {errors.recoveryKey}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className={label} htmlFor="login-password">
-                  Password
+                  {mode === "recover" ? "New password" : "Password"}
                 </label>
                 <div className="relative">
                   <input
@@ -315,7 +360,11 @@ export default function Login({ onSuccess }: { onSuccess?: (username: string) =>
                 loading={busy}
                 type="submit"
               >
-                {mode === "register" ? "Create account" : "Log in"}
+                {mode === "register"
+                  ? "Create account"
+                  : mode === "recover"
+                    ? "Reset password"
+                    : "Log in"}
               </Button>
 
               <p className="pt-2 text-center text-xs text-slate-400">
@@ -328,6 +377,14 @@ export default function Login({ onSuccess }: { onSuccess?: (username: string) =>
                       className="font-medium text-indigo-300 hover:text-indigo-200 hover:underline"
                     >
                       Create an account
+                    </button>
+                    {" · "}
+                    <button
+                      type="button"
+                      onClick={() => switchMode("recover")}
+                      className="font-medium text-indigo-300 hover:text-indigo-200 hover:underline"
+                    >
+                      Forgot password?
                     </button>
                   </>
                 ) : (

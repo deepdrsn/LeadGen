@@ -19,16 +19,20 @@ Open http://localhost:5173.
 
 ## Multi-user authentication
 
-LeadGen supports multiple accounts. Each account has its **own isolated data** (leads, clients, applications, profile, settings) stored in a separate database file, so users never see each other's data. On first launch you'll see the login screen — switch to **Create an account**, pick a username + password, and you're in.
+LeadGen supports multiple accounts. Each account has its **own isolated data** (leads, clients, applications, profile, settings) stored in a separate database file. On first launch you'll see the login screen — switch to **Create an account**, pick a username + password, and you're in. The first account is the one-time administrator bootstrap; later registrations receive the normal user role. Perform the first registration in a trusted setup window before exposing a new instance.
 
-Passwords are **never stored in plaintext** — they're hashed with PBKDF2-HMAC-SHA256 (random salt). Tokens are opaque random strings held in memory (7-day TTL) and invalidated on server restart.
+Passwords are **never stored in plaintext** — they're hashed with PBKDF2-HMAC-SHA256 (random salt). Opaque session tokens are stored in the central SQLite database with a seven-day TTL and survive server restarts. A successful password change or recovery invalidates previous sessions and issues a replacement session to the current flow.
 
 What changed for existing installs:
 
 - The old single-user `APP_PASSWORD`/first-run `Setup` flow is replaced by accounts. Register at **Create an account**, then log in.
-- Each user's data lives in a file named `user_<username>.db` next to the main database (`leadgen.db`, which now only holds the account registry). Data created before this change in the old single-user database does **not** automatically carry into an account.
+- The main database (`leadgen.db` by default, configurable with `DATABASE_PATH`) holds the account registry, persistent sessions, roles, and authentication rate-limit records.
+- Per-user data files use opaque SHA-256-based names, such as `user_<hash>.db`, beside the main database. On startup, LeadGen copies uniquely mapped legacy `user_<username>.db` files to the new names, verifies them, and retains the original files. Startup stops for manual review if registered accounts share a legacy filename; the data is not automatically split or overwritten.
+- Data created before the multi-user change in the old single-user database does **not** automatically carry into an account.
 
-> If you forget a password, there is no account-recovery bypass. Registered accounts are listed in the `users` table of the main database.
+Generate and store a single-use recovery key from **Settings** before you need it. Failed login and recovery attempts are limited to 10 per account in a rolling 15-minute window; counters persist in SQLite. This is account-based throttling, not per-IP protection.
+
+If no administrator account is available, set `LEADGEN_ADMIN_USER` to the username of an existing account and restart the backend. It is promoted only when the database has no administrator; it does not override an existing admin. Do not expose a new instance before completing the first-account bootstrap.
 
 ## Sources and why
 

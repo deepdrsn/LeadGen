@@ -1,16 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import type { Lead } from "../types";
+import type { Lead, MatchExplanation, SkillGapReport } from "../types";
 import { Badge, displayLabel, statusTone } from "../components/Badge";
 import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 import EmptyState from "../components/EmptyState";
 import ScorePill from "../components/ScorePill";
+import Modal from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
 import { useNavigate } from "react-router-dom";
 
 type Tab = "discover" | "due";
+
+interface DiscoveryFilters {
+  source: string;
+  location_scope: string;
+  location: string;
+  employment_type: string;
+  verification_status: string;
+  min_score: string;
+}
+
+const INITIAL_FILTERS: DiscoveryFilters = {
+  source: "",
+  location_scope: "",
+  location: "",
+  employment_type: "",
+  verification_status: "",
+  min_score: "",
+};
 
 const SOURCE_LABEL: Record<string, string> = {
   indeed: "Indeed",
@@ -35,20 +54,41 @@ export default function Discover() {
   const [tab, setTab] = useState<Tab>("discover");
   const [loading, setLoading] = useState(true);
   const [keywordsText, setKeywordsText] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [detailsLead, setDetailsLead] = useState<Lead | null>(null);
+  const [recommendationDetails, setRecommendationDetails] = useState<{
+    match: MatchExplanation;
+    skillGap: SkillGapReport;
+  } | null>(null);
+  const [loadingDetails, setLoadingDetails] = useState(false);
   const [scraping, setScraping] = useState(false);
   const { notify } = useToast();
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(keywordsText), 300);
+    return () => window.clearTimeout(timer);
+  }, [keywordsText]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const l = await api.listLeads();
+      const l = await api.listLeads({
+        q: debouncedQuery || undefined,
+        source: filters.source || undefined,
+        location_scope: filters.location_scope || undefined,
+        location: filters.location || undefined,
+        employment_type: filters.employment_type || undefined,
+        verification_status: filters.verification_status || undefined,
+        min_score: filters.min_score === "" ? undefined : Number(filters.min_score),
+      });
       setLeds(l);
     } catch (e) {
       notify(e instanceof Error ? e.message : "Failed to load leads", "error");
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [notify, debouncedQuery, filters]);
 
   useEffect(() => {
     void load();
@@ -83,6 +123,24 @@ export default function Discover() {
       notify(e instanceof Error ? e.message : "Scrape failed", "error");
     } finally {
       setScraping(false);
+    }
+  };
+
+  const showRecommendationDetails = async (lead: Lead) => {
+    setDetailsLead(lead);
+    setRecommendationDetails(null);
+    setLoadingDetails(true);
+    try {
+      const [match, skillGap] = await Promise.all([
+        api.leadMatch(lead.id),
+        api.leadSkillGap(lead.id),
+      ]);
+      setRecommendationDetails({ match, skillGap });
+    } catch (e) {
+      setDetailsLead(null);
+      notify(e instanceof Error ? e.message : "Could not load recommendation details", "error");
+    } finally {
+      setLoadingDetails(false);
     }
   };
 
@@ -129,13 +187,20 @@ export default function Discover() {
               aria-label="Search keywords"
             />
 
-            <div className="mt-3 flex gap-2">
+            <div className="mt-3 flex flex-wrap gap-2">
               {Object.keys(SOURCE_LABEL).map((src) => (
                 <Button
                   key={src}
-                  variant="secondary"
+                  variant={filters.source === src ? "primary" : "secondary"}
                   size="sm"
                   className="flex items-center gap-1.5 text-xs"
+                  aria-pressed={filters.source === src}
+                  onClick={() =>
+                    setFilters((current) => ({
+                      ...current,
+                      source: current.source === src ? "" : src,
+                    }))
+                  }
                 >
                   {src}
                 </Button>
@@ -151,6 +216,82 @@ export default function Discover() {
               Import URL
             </Button>
           </div>
+        </div>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <label className="text-sm font-medium text-slate-700">
+            Location scope
+            <select
+              value={filters.location_scope}
+              onChange={(event) =>
+                setFilters((current) => ({ ...current, location_scope: event.target.value }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">All locations</option>
+              <option value="nepal">Nepal</option>
+              <option value="remote">Remote</option>
+              <option value="international">International</option>
+            </select>
+          </label>
+          <label className="text-sm font-medium text-slate-700">
+            Location
+            <input
+              value={filters.location}
+              onChange={(event) =>
+                setFilters((current) => ({ ...current, location: event.target.value }))
+              }
+              placeholder="City or region"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="text-sm font-medium text-slate-700">
+            Employment type
+            <select
+              value={filters.employment_type}
+              onChange={(event) =>
+                setFilters((current) => ({ ...current, employment_type: event.target.value }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">All types</option>
+              <option value="full_time">Full-time</option>
+              <option value="part_time">Part-time</option>
+              <option value="internship">Internship</option>
+              <option value="freelance">Freelance</option>
+              <option value="entry_level">Entry-level</option>
+            </select>
+          </label>
+          <label className="text-sm font-medium text-slate-700">
+            Verification
+            <select
+              value={filters.verification_status}
+              onChange={(event) =>
+                setFilters((current) => ({ ...current, verification_status: event.target.value }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="">Any status</option>
+              <option value="unverified">Unverified</option>
+              <option value="source_verified">Source verified</option>
+              <option value="needs_review">Needs review</option>
+              <option value="active">Active</option>
+              <option value="expired">Expired</option>
+            </select>
+          </label>
+          <label className="text-sm font-medium text-slate-700">
+            Minimum fit score
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={filters.min_score}
+              onChange={(event) =>
+                setFilters((current) => ({ ...current, min_score: event.target.value }))
+              }
+              placeholder="0–100"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            />
+          </label>
         </div>
       </div>
 
@@ -210,6 +351,14 @@ export default function Discover() {
                       <Button
                         variant="secondary"
                         size="sm"
+                        disabled={loadingDetails}
+                        onClick={() => void showRecommendationDetails(lead)}
+                      >
+                        Fit details
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         icon={<Icon name="edit" className="h-3.5 w-3.5" />}
                         onClick={() => navigate("/leads")}
                       >
@@ -255,6 +404,67 @@ export default function Discover() {
           </div>
         )}
       </div>
+      <Modal
+        open={Boolean(detailsLead)}
+        title={`Recommendation details: ${detailsLead?.title ?? ""}`}
+        onClose={() => setDetailsLead(null)}
+        footer={
+          <Button variant="secondary" onClick={() => setDetailsLead(null)}>
+            Close
+          </Button>
+        }
+      >
+        {loadingDetails ? (
+          <div className="flex items-center gap-2 text-sm text-slate-500">
+            <Spinner className="h-4 w-4" />
+            Loading match and skill-gap details…
+          </div>
+        ) : recommendationDetails ? (
+          <div className="space-y-4 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-slate-700">Weighted fit</span>
+              <ScorePill score={recommendationDetails.match.score} />
+            </div>
+            <section>
+              <h3 className="font-medium text-slate-800">Why it matched</h3>
+              {recommendationDetails.match.reasons.length ? (
+                <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-600">
+                  {recommendationDetails.match.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+                </ul>
+              ) : (
+                <p className="mt-1 text-slate-500">No matching factors were identified.</p>
+              )}
+            </section>
+            <section>
+              <h3 className="font-medium text-slate-800">
+                Skill readiness: {recommendationDetails.skillGap.readiness_percent}%
+              </h3>
+              <p className="mt-1 text-slate-600">
+                Matched: {recommendationDetails.match.matched_skills.join(", ") || "None"}
+              </p>
+              <p className="text-slate-600">
+                Partial: {recommendationDetails.match.partial_skills.join(", ") || "None"}
+              </p>
+              <p className="text-slate-600">
+                Missing: {recommendationDetails.match.missing_skills.join(", ") || "None"}
+              </p>
+            </section>
+            {recommendationDetails.skillGap.roadmap.length > 0 && (
+              <section>
+                <h3 className="font-medium text-slate-800">Suggested skill steps</h3>
+                <ul className="mt-1 space-y-2 text-slate-600">
+                  {recommendationDetails.skillGap.roadmap.map((step) => (
+                    <li key={step.skill}>
+                      <span className="font-medium">{step.skill} ({step.priority})</span>
+                      <p>{step.generated_plan}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

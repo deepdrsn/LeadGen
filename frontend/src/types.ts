@@ -43,6 +43,18 @@ export interface Lead {
   created_at: string;
 }
 
+export interface LeadFilters {
+  source?: string;
+  status?: string;
+  q?: string;
+  limit?: number;
+  location_scope?: string;
+  location?: string;
+  employment_type?: string;
+  verification_status?: string;
+  min_score?: number;
+}
+
 export interface NewLead {
   source: string;
   title: string;
@@ -184,6 +196,21 @@ export interface Profile {
   website: string | null;
   education: string | null;
   certifications: string | null;
+  preferred_categories: string[];
+  preferred_employment_types: string[];
+  preferred_locations: string[];
+  remote_preference: string | null;
+  entry_level_ok: boolean;
+}
+
+export interface ResumeExtractedData {
+  skills: string[];
+  education: string[];
+  experience: string[];
+  certifications: string[];
+  projects: string[];
+  summary?: string;
+  review_required?: boolean;
 }
 
 export interface Resume {
@@ -193,24 +220,71 @@ export interface Resume {
   size: number;
   status: string;
   extracted_text: string | null;
-  extracted_json: {
-    skills?: string[];
-    education?: string[];
-    experience?: string[];
-    certifications?: string[];
-    projects?: string[];
-    summary?: string;
-    review_required?: boolean;
-  } | null;
+  extracted_json: ResumeExtractedData | null;
   created_at: string;
 }
 
 export interface MatchExplanation {
   score: number;
+  algorithm: string;
   matched_skills: string[];
+  partial_skills: string[];
   missing_skills: string[];
   location_match: boolean;
   recency_match: boolean;
+  experience_match: boolean;
+  education_match: boolean;
+  employment_match: boolean;
+  semantic_similarity: number;
+  factor_breakdown: {
+    skills: number;
+    experience_education: number;
+    location: number;
+    preferences: number;
+    recency: number;
+    semantic: number;
+  };
+  reasons: string[];
+}
+
+export interface SkillGapReport {
+  scope: string;
+  opportunity_id: number | null;
+  opportunity_title: string | null;
+  possessed_skills: string[];
+  partial_skills: string[];
+  missing_skills: string[];
+  readiness_percent: number;
+  roadmap: {
+    skill: string;
+    priority: string;
+    demand_count: number;
+    relation: string;
+    reason: string;
+    generated_plan: string;
+    plan_source_type: string;
+    verified_resources: {
+      title: string;
+      provider: string;
+      url: string;
+      source_type: string;
+    }[];
+  }[];
+}
+
+export interface RecommendationEvaluation {
+  dataset_note: string;
+  k: number;
+  profiles: number;
+  opportunities: number;
+  labels: number;
+  results: {
+    algorithm: string;
+    precision_at_k: number;
+    recall_at_k: number;
+    f1_at_k: number;
+    mrr: number;
+  }[];
 }
 
 export interface OpportunityMetadata {

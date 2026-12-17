@@ -1,12 +1,27 @@
 use crate::models::*;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone)]
 pub struct Db {
     pub conn: Arc<Mutex<Connection>>,
+    auth_rate_limits_initialized: Arc<OnceLock<()>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AdminUpdateOutcome {
+    Updated,
+    NotFound,
+    LastAdmin,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AdminBootstrapOutcome {
+    Promoted,
+    AlreadyConfigured,
+    UserNotFound,
 }
 
 /// Directory that holds each user's isolated data database files. Set once at
@@ -26,17 +41,29 @@ pub fn set_user_data_dir(dir: &str) {
     let _ = USER_DATA_DIR.set(PathBuf::from(dir));
 }
 
-fn sanitize_username_for_file(username: &str) -> String {
+fn legacy_username_for_file(username: &str) -> String {
     username
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect()
 }
 
+fn username_file_key(username: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256, username.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Absolute path of a user's isolated data database file.
 pub fn user_db_path(username: &str) -> PathBuf {
     let dir = USER_DATA_DIR.get().cloned().unwrap_or_else(|| PathBuf::from("."));
-    dir.join(format!("user_{}.db", sanitize_username_for_file(username)))
+    dir.join(format!("user_{}.db", username_file_key(username)))
+}
+
+fn legacy_user_db_path(dir: &Path, username: &str) -> PathBuf {
+    dir.join(format!("user_{}.db", legacy_username_for_file(username)))
 }
 
 /// Open (creating if needed) a user's isolated data database. Cached by path so
@@ -67,6 +94,138 @@ impl Db {
         Db::new(path.to_str().ok_or("bad user path")?)?;
         Ok(())
     }
+
+    pub fn migrate_user_data_files(&self) -> Result<usize, Box<dyn std::error::Error>> {
+        let dir = USER_DATA_DIR.get().cloned().unwrap_or_else(|| PathBuf::from("."));
+        self.migrate_user_data_files_with_dir(&dir)
+    }
+
+    fn migrate_user_data_files_with_dir(
+        &self,
+        dir: &Path,
+    ) -> Result<usize, Box<dyn std::error::Error>> {
+        let current_layout: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'user_db_layout_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if current_layout.as_deref() == Some("2") {
+            return Ok(0);
+        }
+        let migrated = self.migrate_user_data_files_in(dir)?;
+        self.set_setting("user_db_layout_version", "2")?;
+        Ok(migrated)
+    }
+
+    fn migrate_user_data_files_in(
+        &self,
+        user_dir: &Path,
+    ) -> Result<usize, Box<dyn std::error::Error>> {
+        let usernames = self.list_users()?;
+        let mut legacy_paths: HashMap<PathBuf, Vec<bool>> = HashMap::new();
+        let mut target_paths = HashSet::new();
+        for username in &usernames {
+            let legacy_path = legacy_user_db_path(user_dir, username);
+            let target_path = user_dir.join(format!("user_{}.db", username_file_key(username)));
+            legacy_paths
+                .entry(legacy_path)
+                .or_default()
+                .push(target_path.exists());
+            if !target_paths.insert(target_path) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "multiple accounts map to one collision-safe user database",
+                )
+                .into());
+            }
+        }
+        let mut ambiguous_legacy_paths = HashSet::new();
+        for (legacy_path, targets_exist) in &legacy_paths {
+            if legacy_path.exists()
+                && targets_exist.len() > 1
+                && targets_exist.iter().any(|exists| !exists)
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "multiple accounts map to one legacy user database; manual review is required",
+                )
+                .into());
+            }
+            if targets_exist.len() > 1 {
+                ambiguous_legacy_paths.insert(legacy_path.clone());
+            }
+        }
+
+        let mut migrated = 0;
+        for username in usernames {
+            let legacy_path = legacy_user_db_path(user_dir, &username);
+            let target_path = user_dir.join(format!("user_{}.db", username_file_key(&username)));
+            if target_path.exists() {
+                if legacy_path.exists() && !ambiguous_legacy_paths.contains(&legacy_path) {
+                    let source = Connection::open(&legacy_path)?;
+                    let target = Connection::open(&target_path)?;
+                    verify_database_copy(&source, &target)?;
+                }
+                continue;
+            }
+            if !legacy_path.exists() {
+                continue;
+            }
+
+            let source = Connection::open(&legacy_path)?;
+            let mut target = Connection::open(&target_path)?;
+            rusqlite::backup::Backup::new(&source, &mut target)?
+                .run_to_completion(128, std::time::Duration::from_millis(50), None)?;
+            verify_database_copy(&source, &target)?;
+            migrated += 1;
+        }
+        Ok(migrated)
+    }
+}
+
+fn verify_database_copy(
+    source: &Connection,
+    target: &Connection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let source_counts = database_table_row_counts(source)?;
+    let target_counts = database_table_row_counts(target)?;
+    let target_integrity: String =
+        target.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+    if target_integrity != "ok" || source_counts != target_counts {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "migrated user database failed integrity or row-count verification",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn database_table_row_counts(
+    conn: &Connection,
+) -> Result<HashMap<String, i64>, rusqlite::Error> {
+    let table_names: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_master
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             ORDER BY name",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut counts = HashMap::new();
+    for name in table_names {
+        let quoted_name = name.replace('"', "\"\"");
+        let count = conn.query_row(
+            &format!("SELECT COUNT(*) FROM \"{quoted_name}\""),
+            [],
+            |row| row.get(0),
+        )?;
+        counts.insert(name, count);
+    }
+    Ok(counts)
 }
 
 
@@ -209,7 +368,27 @@ impl Db {
         Self::migrate(&conn)?;
         Ok(Db {
             conn: Arc::new(Mutex::new(conn)),
+            auth_rate_limits_initialized: Arc::new(OnceLock::new()),
         })
+    }
+
+    pub fn ensure_auth_rate_limits_schema(&self) -> Result<(), rusqlite::Error> {
+        if self.auth_rate_limits_initialized.get().is_some() {
+            return Ok(());
+        }
+        self.conn().execute_batch(
+            "CREATE TABLE IF NOT EXISTS auth_failures (
+                 scope TEXT NOT NULL CHECK(scope IN ('login', 'recovery')),
+                 subject_hash TEXT NOT NULL,
+                 attempted_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_auth_failures_subject_time
+                 ON auth_failures(scope, subject_hash, attempted_at);
+             CREATE INDEX IF NOT EXISTS idx_auth_failures_time
+                 ON auth_failures(attempted_at);",
+        )?;
+        let _ = self.auth_rate_limits_initialized.set(());
+        Ok(())
     }
 
     fn migrate(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
@@ -240,6 +419,12 @@ impl Db {
                 [],
             )?;
         }
+        if !user_cols.iter().any(|c| c == "recovery_key_hash") {
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN recovery_key_hash TEXT",
+                [],
+            )?;
+        }
         conn.execute(
             "UPDATE settings SET value = 'web development, react, rust, python'
              WHERE key = 'keywords'
@@ -256,6 +441,21 @@ impl Db {
         if !lead_cols.iter().any(|c| c == "queued") {
             conn.execute("ALTER TABLE leads ADD COLUMN queued INTEGER NOT NULL DEFAULT 0", [])?;
         }
+        let app_cols: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('applications')")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (col, ddl) in [
+            ("interview_date", "TEXT"),
+            ("outcome", "TEXT"),
+            ("resume_id", "INTEGER REFERENCES resumes(id) ON DELETE SET NULL"),
+            ("draft_cover_letter", "TEXT"),
+            ("draft_proposal", "TEXT"),
+        ] {
+            if !app_cols.iter().any(|c| c == col) {
+                conn.execute(&format!("ALTER TABLE applications ADD COLUMN {col} {ddl}"), [])?;
+            }
+        }
         Ok(())
     }
 
@@ -267,13 +467,208 @@ impl Db {
 
     /// Register a new account. The user's data lives in its own isolated
     /// database file (see `user_db_for`), so accounts never share data.
+    #[cfg(test)]
     pub fn register_user(&self, username: &str, password_hash: &str) -> Result<(), rusqlite::Error> {
+        self.register_user_with_role(username, password_hash, "user")
+    }
+
+    #[cfg(test)]
+    pub fn register_user_with_role(
+        &self,
+        username: &str,
+        password_hash: &str,
+        role: &str,
+    ) -> Result<(), rusqlite::Error> {
         let conn = self.conn();
         conn.execute(
-            "INSERT INTO users (username, password_hash, role) VALUES (?1, ?2, 'user')",
-            params![username, password_hash],
+            "INSERT INTO users (username, password_hash, role) VALUES (?1, ?2, ?3)",
+            params![username, password_hash, role],
         )?;
         Ok(())
+    }
+
+    pub fn register_user_with_bootstrap_role(
+        &self,
+        username: &str,
+        password_hash: &str,
+    ) -> Result<String, rusqlite::Error> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let user_count: i64 = tx.query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))?;
+        let role = if user_count == 0 { "admin" } else { "user" };
+        tx.execute(
+            "INSERT INTO users (username, password_hash, role) VALUES (?1, ?2, ?3)",
+            params![username, password_hash, role],
+        )?;
+        tx.commit()?;
+        Ok(role.to_string())
+    }
+
+    pub fn promote_configured_admin_if_none(
+        &self,
+        username: &str,
+    ) -> Result<AdminBootstrapOutcome, rusqlite::Error> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let admin_count: i64 =
+            tx.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |row| row.get(0))?;
+        let outcome = if admin_count > 0 {
+            AdminBootstrapOutcome::AlreadyConfigured
+        } else if tx.execute(
+                "UPDATE users SET role = 'admin' WHERE username = ?1 COLLATE NOCASE",
+                params![username],
+            )? > 0
+        {
+            AdminBootstrapOutcome::Promoted
+        } else {
+            AdminBootstrapOutcome::UserNotFound
+        };
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn change_password_and_rotate_sessions(
+        &self,
+        username: &str,
+        expected_password_hash: &str,
+        new_password_hash: &str,
+        token: &str,
+        created_at: i64,
+    ) -> Result<bool, rusqlite::Error> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE users SET password_hash = ?1 WHERE username = ?2 AND password_hash = ?3",
+            params![new_password_hash, username, expected_password_hash],
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM sessions WHERE username = ?1", params![username])?;
+        tx.execute(
+            "INSERT INTO sessions (token, username, created_at) VALUES (?1, ?2, ?3)",
+            params![token, username, created_at],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn recover_password_and_rotate_sessions(
+        &self,
+        username: &str,
+        expected_recovery_hash: &str,
+        new_password_hash: &str,
+        token: &str,
+        created_at: i64,
+        recovery_subject_hash: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        self.ensure_auth_rate_limits_schema()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE users
+             SET password_hash = ?1, recovery_key_hash = NULL
+             WHERE username = ?2 AND recovery_key_hash = ?3",
+            params![new_password_hash, username, expected_recovery_hash],
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM sessions WHERE username = ?1", params![username])?;
+        tx.execute(
+            "DELETE FROM auth_failures WHERE scope = 'recovery' AND subject_hash = ?1",
+            params![recovery_subject_hash],
+        )?;
+        tx.execute(
+            "INSERT INTO sessions (token, username, created_at) VALUES (?1, ?2, ?3)",
+            params![token, username, created_at],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    #[cfg(test)]
+    pub fn count_auth_failures(
+        &self,
+        scope: &str,
+        subject_hash: &str,
+        cutoff: i64,
+    ) -> Result<usize, rusqlite::Error> {
+        self.ensure_auth_rate_limits_schema()?;
+        let count: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM auth_failures
+             WHERE scope = ?1 AND subject_hash = ?2 AND attempted_at >= ?3",
+            params![scope, subject_hash, cutoff],
+            |row| row.get(0),
+        )?;
+        Ok(count as usize)
+    }
+
+    pub fn try_begin_auth_attempt(
+        &self,
+        scope: &str,
+        subject_hash: &str,
+        attempted_at: i64,
+        cutoff: i64,
+        max_attempts: usize,
+    ) -> Result<bool, rusqlite::Error> {
+        self.ensure_auth_rate_limits_schema()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM auth_failures WHERE attempted_at < ?1",
+            params![cutoff],
+        )?;
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM auth_failures
+             WHERE scope = ?1 AND subject_hash = ?2 AND attempted_at >= ?3",
+            params![scope, subject_hash, cutoff],
+            |row| row.get(0),
+        )?;
+        if count as usize >= max_attempts {
+            tx.commit()?;
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO auth_failures (scope, subject_hash, attempted_at)
+             VALUES (?1, ?2, ?3)",
+            params![scope, subject_hash, attempted_at],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn clear_auth_failures(
+        &self,
+        scope: &str,
+        subject_hash: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.ensure_auth_rate_limits_schema()?;
+        self.conn().execute(
+            "DELETE FROM auth_failures WHERE scope = ?1 AND subject_hash = ?2",
+            params![scope, subject_hash],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_recovery_key_hash(&self, username: &str, recovery_hash: Option<&str>) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn().execute(
+            "UPDATE users SET recovery_key_hash = ?1 WHERE username = ?2",
+            params![recovery_hash, username],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn user_recovery_key_hash(&self, username: &str) -> Option<String> {
+        self.conn()
+            .query_row(
+                "SELECT recovery_key_hash FROM users WHERE username = ?1",
+                params![username],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
     }
 
     pub fn user_role(&self, username: &str) -> Option<String> {
@@ -303,28 +698,72 @@ impl Db {
         rows.collect()
     }
 
-    pub fn set_user_role(
+    pub fn set_user_role_preserving_admin(
         &self,
         username: &str,
         role: &str,
-    ) -> Result<bool, rusqlite::Error> {
-        let changed = self.conn().execute(
+    ) -> Result<AdminUpdateOutcome, rusqlite::Error> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current_role: Option<String> = tx
+            .query_row(
+                "SELECT role FROM users WHERE username = ?1",
+                params![username],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(current_role) = current_role else {
+            return Ok(AdminUpdateOutcome::NotFound);
+        };
+        if current_role == "admin" && role != "admin" {
+            let admin_count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin'",
+                [],
+                |row| row.get(0),
+            )?;
+            if admin_count <= 1 {
+                return Ok(AdminUpdateOutcome::LastAdmin);
+            }
+        }
+        tx.execute(
             "UPDATE users SET role = ?1 WHERE username = ?2",
             params![role, username],
         )?;
-        Ok(changed > 0)
+        tx.commit()?;
+        Ok(AdminUpdateOutcome::Updated)
     }
 
-    pub fn delete_user_account(&self, username: &str) -> Result<bool, rusqlite::Error> {
-        let changed = self.conn().execute(
-            "DELETE FROM users WHERE username = ?1",
-            params![username],
-        )?;
-        if changed > 0 {
-            let path = user_db_path(username);
-            let _ = std::fs::remove_file(path);
+    pub fn delete_user_account_preserving_admin(
+        &self,
+        username: &str,
+    ) -> Result<AdminUpdateOutcome, rusqlite::Error> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current_role: Option<String> = tx
+            .query_row(
+                "SELECT role FROM users WHERE username = ?1",
+                params![username],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(current_role) = current_role else {
+            return Ok(AdminUpdateOutcome::NotFound);
+        };
+        if current_role == "admin" {
+            let admin_count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin'",
+                [],
+                |row| row.get(0),
+            )?;
+            if admin_count <= 1 {
+                return Ok(AdminUpdateOutcome::LastAdmin);
+            }
         }
-        Ok(changed > 0)
+        tx.execute("DELETE FROM users WHERE username = ?1", params![username])?;
+        tx.commit()?;
+        let path = user_db_path(username);
+        let _ = std::fs::remove_file(path);
+        Ok(AdminUpdateOutcome::Updated)
     }
 
     pub fn create_session_record(
@@ -355,6 +794,14 @@ impl Db {
     pub fn revoke_session_record(&self, token: &str) -> Result<(), rusqlite::Error> {
         self.conn()
             .execute("DELETE FROM sessions WHERE token = ?1", params![token])?;
+        Ok(())
+    }
+
+    pub fn renew_session_record(&self, token: &str, created_at: i64) -> Result<(), rusqlite::Error> {
+        self.conn().execute(
+            "UPDATE sessions SET created_at = ?1 WHERE token = ?2",
+            params![created_at, token],
+        )?;
         Ok(())
     }
 
@@ -438,30 +885,84 @@ impl Db {
         query: Option<&str>,
         limit: i64,
     ) -> Result<Vec<Lead>, rusqlite::Error> {
+        self.list_leads_filtered(&LeadFilters {
+            source,
+            status,
+            query,
+            limit,
+            ..Default::default()
+        })
+    }
+
+    pub fn list_leads_filtered(&self, f: &LeadFilters<'_>) -> Result<Vec<Lead>, rusqlite::Error> {
         let conn = self.conn();
         let mut sql = String::from(
-            "SELECT id, source, title, description, url, budget, budget_min, budget_max, currency, location, technologies, client_name, posted_date, status, score, notes, created_at
-             FROM leads WHERE 1=1",
+            "SELECT l.id, l.source, l.title, l.description, l.url, l.budget, l.budget_min, l.budget_max,
+                    l.currency, l.location, l.technologies, l.client_name, l.posted_date, l.status,
+                    l.score, l.notes, l.created_at
+             FROM leads l
+             LEFT JOIN opportunity_metadata m ON m.lead_id = l.id
+             WHERE 1=1",
         );
         let mut args: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        if let Some(s) = source {
-            sql.push_str(" AND source = ?");
+        if let Some(s) = f.source {
+            sql.push_str(" AND l.source = ?");
             args.push(Box::new(s.to_string()));
         }
-        if let Some(st) = status {
-            sql.push_str(" AND status = ?");
+        if let Some(st) = f.status {
+            sql.push_str(" AND l.status = ?");
             args.push(Box::new(st.to_string()));
         }
-        if let Some(q) = query {
-            sql.push_str(" AND (title LIKE ? OR description LIKE ? OR technologies LIKE ? OR client_name LIKE ?)");
+        if let Some(q) = f.query {
+            sql.push_str(" AND (l.title LIKE ? OR l.description LIKE ? OR l.technologies LIKE ? OR l.client_name LIKE ? OR l.location LIKE ?)");
             let pat = format!("%{}%", q);
-            args.push(Box::new(pat.clone()));
-            args.push(Box::new(pat.clone()));
-            args.push(Box::new(pat.clone()));
-            args.push(Box::new(pat));
+            for _ in 0..5 {
+                args.push(Box::new(pat.clone()));
+            }
         }
-        sql.push_str(" ORDER BY score DESC, created_at DESC LIMIT ?");
-        args.push(Box::new(limit));
+        if let Some(loc) = f.location {
+            sql.push_str(" AND LOWER(COALESCE(l.location, '')) LIKE ?");
+            args.push(Box::new(format!("%{}%", loc.to_lowercase())));
+        }
+        if let Some(scope) = f.location_scope {
+            match scope.to_lowercase().as_str() {
+                "nepal" => {
+                    sql.push_str(" AND (LOWER(COALESCE(m.location_scope, '')) = 'nepal' OR LOWER(COALESCE(l.location, '')) LIKE '%nepal%' OR LOWER(COALESCE(l.location, '')) LIKE '%kathmandu%' OR LOWER(COALESCE(l.location, '')) LIKE '%lalitpur%' OR LOWER(COALESCE(l.location, '')) LIKE '%bhaktapur%' OR LOWER(COALESCE(l.location, '')) LIKE '%pokhara%' OR LOWER(COALESCE(l.location, '')) LIKE '%biratnagar%')");
+                }
+                "remote" => {
+                    sql.push_str(" AND (LOWER(COALESCE(m.location_scope, '')) = 'remote' OR LOWER(COALESCE(l.location, '')) LIKE '%remote%' OR LOWER(l.title) LIKE '%remote%')");
+                }
+                "international" => {
+                    sql.push_str(" AND (LOWER(COALESCE(m.location_scope, '')) = 'international' OR (COALESCE(l.location, '') != '' AND LOWER(l.location) NOT LIKE '%nepal%' AND LOWER(l.location) NOT LIKE '%kathmandu%' AND LOWER(l.location) NOT LIKE '%lalitpur%' AND LOWER(l.location) NOT LIKE '%pokhara%' AND LOWER(l.location) NOT LIKE '%remote%'))");
+                }
+                _ => {}
+            }
+        }
+        if let Some(emp) = f.employment_type {
+            let norm = emp.to_lowercase().replace('_', " ");
+            let hyphen = emp.to_lowercase().replace('_', "-");
+            let under = emp.to_lowercase();
+            sql.push_str(" AND (LOWER(COALESCE(m.employment_type, '')) = ? OR LOWER(l.title) LIKE ? OR LOWER(l.description) LIKE ?");
+            args.push(Box::new(under.clone()));
+            args.push(Box::new(format!("%{}%", norm)));
+            args.push(Box::new(format!("%{}%", hyphen)));
+            if under == "freelance" {
+                sql.push_str(" OR l.source IN ('upwork', 'fiverr', 'freelancer')");
+            } else if under == "entry_level" {
+                sql.push_str(" OR LOWER(l.title) LIKE '%junior%' OR LOWER(l.title) LIKE '%entry%' OR LOWER(l.title) LIKE '%intern%'");
+            }
+            sql.push(')');
+        }
+        if let Some(ver) = f.verification_status {
+            sql.push_str(" AND LOWER(COALESCE(m.verification_status, 'unverified')) = ?");
+            args.push(Box::new(ver.to_lowercase()));
+        }
+        if let Some(min_score) = f.min_score {
+            sql.push_str(" AND l.score >= ?");
+            args.push(Box::new(min_score));
+        }
+        sql.push_str(" ORDER BY l.score DESC, l.created_at DESC LIMIT ?");
+        args.push(Box::new(f.limit));
 
         let mut stmt = conn.prepare(&sql)?;
         let iter = {
@@ -473,6 +974,28 @@ impl Db {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    pub fn update_lead(&self, id: i64, u: &UpdateLead) -> Result<bool, rusqlite::Error> {
+        let conn = self.conn();
+        let changed = conn.execute(
+            "UPDATE leads
+             SET title = ?1, description = ?2, url = ?3, budget = ?4,
+                 location = ?5, technologies = ?6, client_name = ?7, posted_date = ?8
+             WHERE id = ?9",
+            params![
+                u.title,
+                u.description,
+                u.url,
+                u.budget,
+                u.location,
+                u.technologies,
+                u.client_name,
+                u.posted_date,
+                id
+            ],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn get_lead(&self, id: i64) -> Result<Option<Lead>, rusqlite::Error> {
@@ -756,15 +1279,30 @@ impl Db {
         if let Some(id) = existing {
             return Ok(id);
         }
+        let status = a.status.as_deref().unwrap_or("saved");
         conn.execute(
-            "INSERT INTO applications (lead_id, client_id, company, contact, notes)
-             VALUES (?1,?2,?3,?4,?5)",
-            params![a.lead_id, a.client_id, a.company, a.contact, a.notes],
+            "INSERT INTO applications (lead_id, client_id, status, company, contact, notes, resume_id, draft_cover_letter, draft_proposal)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                a.lead_id,
+                a.client_id,
+                status,
+                a.company,
+                a.contact,
+                a.notes,
+                a.resume_id,
+                a.draft_cover_letter,
+                a.draft_proposal
+            ],
         )?;
-        // Mark the underlying lead as "applied" so dashboard stats stay in sync.
+        let lead_status = if status == "saved" || status == "interested" {
+            "shortlisted"
+        } else {
+            "applied"
+        };
         conn.execute(
-            "UPDATE leads SET status = 'applied' WHERE id = ?1",
-            params![a.lead_id],
+            "UPDATE leads SET status = ?1 WHERE id = ?2",
+            params![lead_status, a.lead_id],
         )?;
         Ok(conn.last_insert_rowid())
     }
@@ -775,7 +1313,8 @@ impl Db {
             "SELECT a.id, a.lead_id, a.client_id, a.status, a.applied_at, a.replied_at,
                     a.interviewed_at, a.offered_at, a.hired_at, a.company, a.contact,
                     a.next_scheduled, a.follow_up_count, a.last_follow_up, a.notes, a.created_at,
-                    l.title, l.url, l.source
+                    l.title, l.url, l.source,
+                    a.interview_date, a.outcome, a.resume_id, a.draft_cover_letter, a.draft_proposal
              FROM applications a LEFT JOIN leads l ON l.id = a.lead_id
              ORDER BY COALESCE(a.applied_at, a.created_at) DESC",
         )?;
@@ -793,7 +1332,8 @@ impl Db {
             "SELECT a.id, a.lead_id, a.client_id, a.status, a.applied_at, a.replied_at,
                     a.interviewed_at, a.offered_at, a.hired_at, a.company, a.contact,
                     a.next_scheduled, a.follow_up_count, a.last_follow_up, a.notes, a.created_at,
-                    l.title, l.url, l.source
+                    l.title, l.url, l.source,
+                    a.interview_date, a.outcome, a.resume_id, a.draft_cover_letter, a.draft_proposal
              FROM applications a LEFT JOIN leads l ON l.id = a.lead_id WHERE a.id = ?1",
             params![id],
             app_from_row,
@@ -801,21 +1341,17 @@ impl Db {
         .optional()
     }
 
-    /// Applications in the live pipeline that are due for a follow-up, i.e. in
-    /// an active status and scheduled (or idle) past a fresh window. Won/lost/
-    /// hired are excluded. Ordered by most-overdue first.
+    /// Applications in the live pipeline that are due for a follow-up.
     pub fn list_applications_due(&self) -> Result<Vec<Application>, rusqlite::Error> {
-        // Fresh window: an application needs a follow-up if there is no recorded
-        // follow-up and it's been applied/active, or it hasn't been touched in a
-        // while, or its explicit next_scheduled date has passed.
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT a.id, a.lead_id, a.client_id, a.status, a.applied_at, a.replied_at,
                     a.interviewed_at, a.offered_at, a.hired_at, a.company, a.contact,
                     a.next_scheduled, a.follow_up_count, a.last_follow_up, a.notes, a.created_at,
-                    l.title, l.url, l.source
+                    l.title, l.url, l.source,
+                    a.interview_date, a.outcome, a.resume_id, a.draft_cover_letter, a.draft_proposal
              FROM applications a LEFT JOIN leads l ON l.id = a.lead_id
-             WHERE a.status IN ('applied','replied','interviewed','offered')
+             WHERE a.status IN ('applied','shortlisted','replied','interview','interviewed','offer','offered')
                AND a.hired_at IS NULL
                AND (
                     (a.next_scheduled IS NOT NULL AND a.next_scheduled <= datetime('now'))
@@ -868,6 +1404,64 @@ impl Db {
         rows.collect()
     }
 
+    pub fn resolve_duplicate(
+        &self,
+        dup_id: i64,
+        review_status: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        let conn = self.conn();
+        let pair: Option<(i64, i64)> = conn
+            .query_row(
+                "SELECT lead_id, duplicate_lead_id FROM opportunity_duplicates WHERE id = ?1",
+                params![dup_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((lead_id, duplicate_lead_id)) = pair else {
+            return Ok(false);
+        };
+        conn.execute(
+            "UPDATE opportunity_duplicates SET review_status = ?1 WHERE id = ?2",
+            params![review_status, dup_id],
+        )?;
+        if review_status == "confirmed_duplicate" {
+            conn.execute(
+                "INSERT INTO opportunity_metadata (lead_id, duplicate_of, review_status)
+                 VALUES (?1, ?2, 'duplicate')
+                 ON CONFLICT(lead_id) DO UPDATE SET
+                    duplicate_of = excluded.duplicate_of,
+                    review_status = 'duplicate'",
+                params![duplicate_lead_id, lead_id],
+            )?;
+        } else if review_status == "dismissed" {
+            conn.execute(
+                "UPDATE opportunity_metadata SET duplicate_of = NULL, review_status = 'active'
+                 WHERE lead_id = ?1 AND duplicate_of = ?2",
+                params![duplicate_lead_id, lead_id],
+            )?;
+        }
+        Ok(true)
+    }
+
+    pub fn update_freshness_check(
+        &self,
+        lead_id: i64,
+        verification_status: &str,
+        review_status: &str,
+    ) -> Result<(), rusqlite::Error> {
+        let now = chrono::Utc::now().naive_utc().to_string();
+        self.conn().execute(
+            "INSERT INTO opportunity_metadata (lead_id, last_checked_at, verification_status, review_status)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(lead_id) DO UPDATE SET
+                last_checked_at = excluded.last_checked_at,
+                verification_status = excluded.verification_status,
+                review_status = excluded.review_status",
+            params![lead_id, now, verification_status, review_status],
+        )?;
+        Ok(())
+    }
+
     pub fn get_resume(&self, id: i64) -> Result<Option<Resume>, rusqlite::Error> {
         let conn = self.conn();
         conn.query_row(
@@ -879,10 +1473,53 @@ impl Db {
         .optional()
     }
 
+    pub fn update_resume_review(
+        &self,
+        id: i64,
+        status: &str,
+        extracted_json: &serde_json::Value,
+    ) -> Result<bool, rusqlite::Error> {
+        let conn = self.conn();
+        let changed = conn.execute(
+            "UPDATE resumes SET status = ?1, extracted_json = ?2 WHERE id = ?3",
+            params![status, extracted_json.to_string(), id],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn delete_resume(&self, id: i64) -> Result<bool, rusqlite::Error> {
         let conn = self.conn();
         let changed = conn.execute("DELETE FROM resumes WHERE id = ?1", params![id])?;
         Ok(changed > 0)
+    }
+
+    pub fn get_opportunity_metadata_record(
+        &self,
+        lead_id: i64,
+    ) -> Option<OpportunityMetadata> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT lead_id, employment_type, location_scope, expiry_date, last_checked_at,
+                    verification_status, original_source_url, duplicate_of, review_status
+             FROM opportunity_metadata WHERE lead_id = ?1",
+            params![lead_id],
+            |r| {
+                Ok(OpportunityMetadata {
+                    lead_id: r.get(0)?,
+                    employment_type: r.get(1)?,
+                    location_scope: r.get(2)?,
+                    expiry_date: r.get(3)?,
+                    last_checked_at: r.get(4)?,
+                    verification_status: r.get(5)?,
+                    original_source_url: r.get(6)?,
+                    duplicate_of: r.get(7)?,
+                    review_status: r.get(8)?,
+                })
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()
     }
 
     pub fn get_opportunity_metadata(
@@ -1043,12 +1680,12 @@ impl Db {
         } else {
             replied_at
         };
-        let interviewed_at = if status == "interviewed" && interviewed_at.is_none() {
+        let interviewed_at = if matches!(status.as_str(), "interview" | "interviewed") && interviewed_at.is_none() {
             Some(now.clone())
         } else {
             interviewed_at
         };
-        let offered_at = if status == "offered" && offered_at.is_none() {
+        let offered_at = if matches!(status.as_str(), "offer" | "offered") && offered_at.is_none() {
             Some(now.clone())
         } else {
             offered_at
@@ -1058,6 +1695,12 @@ impl Db {
         } else {
             hired_at
         };
+
+        let interview_date = field(&u.interview_date).or(cur.interview_date.clone());
+        let outcome = field(&u.outcome).or(cur.outcome.clone());
+        let resume_id = u.resume_id.or(cur.resume_id);
+        let draft_cover_letter = field(&u.draft_cover_letter).or(cur.draft_cover_letter.clone());
+        let draft_proposal = field(&u.draft_proposal).or(cur.draft_proposal.clone());
 
         let follow_up_count = if u.follow_up {
             cur.follow_up_count + 1
@@ -1074,7 +1717,10 @@ impl Db {
         conn.execute(
             "UPDATE applications SET status=?1, applied_at=?2, replied_at=?3, interviewed_at=?4,
                     offered_at=?5, hired_at=?6, company=?7, contact=?8, next_scheduled=?9,
-                    notes=?10, follow_up_count=?11, last_follow_up=?12 WHERE id=?13",
+                    notes=?10, follow_up_count=?11, last_follow_up=?12,
+                    interview_date=?13, outcome=?14, resume_id=?15,
+                    draft_cover_letter=?16, draft_proposal=?17
+             WHERE id=?18",
             params![
                 status,
                 applied_at,
@@ -1088,6 +1734,11 @@ impl Db {
                 notes,
                 follow_up_count,
                 last_follow_up,
+                interview_date,
+                outcome,
+                resume_id,
+                draft_cover_letter,
+                draft_proposal,
                 id
             ],
         )?;
@@ -1185,7 +1836,7 @@ impl Db {
                 (SELECT COUNT(*) FROM clients),
                 (SELECT COUNT(*) FROM clients WHERE status != 'archived'),
                 (SELECT COUNT(*) FROM applications),
-                (SELECT COUNT(*) FROM applications WHERE status IN ('interviewed','offered','hired')),
+                (SELECT COUNT(*) FROM applications WHERE status IN ('interview','interviewed','offer','offered','hired')),
                 (SELECT COUNT(*) FROM applications WHERE status = 'hired')",
             [],
             |r| Ok((
@@ -1346,6 +1997,11 @@ fn app_from_row(row: &rusqlite::Row) -> rusqlite::Result<Application> {
         lead_title: row.get(16)?,
         lead_url: row.get(17)?,
         lead_source: row.get(18)?,
+        interview_date: row.get(19)?,
+        outcome: row.get(20)?,
+        resume_id: row.get(21)?,
+        draft_cover_letter: row.get(22)?,
+        draft_proposal: row.get(23)?,
     })
 }
 
@@ -1450,6 +2106,11 @@ mod tests {
             website: None,
             education: None,
             certifications: None,
+            preferred_categories: vec![],
+            preferred_employment_types: vec![],
+            preferred_locations: vec![],
+            remote_preference: None,
+            entry_level_ok: false,
         };
         // High threshold -> not queued even after recompute.
         db.recompute_queued(&profile, 1000);
@@ -1486,6 +2147,11 @@ mod tests {
             website: None,
             education: None,
             certifications: None,
+            preferred_categories: vec![],
+            preferred_employment_types: vec![],
+            preferred_locations: vec![],
+            remote_preference: None,
+            entry_level_ok: false,
         };
 
         db.recompute_queued(&profile, 75);
@@ -1509,6 +2175,10 @@ mod tests {
                 company: Some("Acme".into()),
                 contact: None,
                 notes: None,
+                status: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
             })
             .unwrap();
         // Move it to "applied" with an overdue follow-up window.
@@ -1531,6 +2201,11 @@ mod tests {
                 next_scheduled: Some(five_days_ago.clone()),
                 notes: None,
                 follow_up: false,
+                interview_date: None,
+                outcome: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
             },
         )
         .unwrap();
@@ -1552,6 +2227,11 @@ mod tests {
                 next_scheduled: None,
                 notes: None,
                 follow_up: false,
+                interview_date: None,
+                outcome: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
             },
         )
         .unwrap();
@@ -1732,6 +2412,162 @@ mod tests {
         db.register_user("zeta", "$h").unwrap();
         db.register_user("alpha", "$h").unwrap();
         assert_eq!(db.list_users().unwrap(), vec!["alpha".to_string(), "zeta".to_string()]);
+    }
+
+    #[test]
+    fn concurrent_registration_bootstraps_only_one_admin() {
+        let path = std::env::temp_dir().join(format!(
+            "leadgen-admin-bootstrap-{}-{}.db",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let db_a = Db::new(path.to_str().unwrap()).unwrap();
+        let db_b = Db::new(path.to_str().unwrap()).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let first = {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                db_a.register_user_with_bootstrap_role("first", "$hash")
+                    .unwrap()
+            })
+        };
+        let second = {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                db_b.register_user_with_bootstrap_role("second", "$hash")
+                    .unwrap()
+            })
+        };
+        let roles = [first.join().unwrap(), second.join().unwrap()];
+        assert_eq!(roles.iter().filter(|role| role.as_str() == "admin").count(), 1);
+        drop(roles);
+        let db = Db::new(path.to_str().unwrap()).unwrap();
+        let admin_count: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(admin_count, 1);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn admin_cannot_be_removed_as_the_last_admin_and_can_be_recovered() {
+        let db = test_db();
+        db.register_user_with_role("admin", "$hash", "admin").unwrap();
+        db.register_user_with_role("member", "$hash", "user").unwrap();
+        assert_eq!(
+            db.set_user_role_preserving_admin("admin", "user").unwrap(),
+            AdminUpdateOutcome::LastAdmin
+        );
+        assert_eq!(
+            db.delete_user_account_preserving_admin("admin").unwrap(),
+            AdminUpdateOutcome::LastAdmin
+        );
+        assert_eq!(
+            db.promote_configured_admin_if_none("member").unwrap(),
+            AdminBootstrapOutcome::AlreadyConfigured
+        );
+
+        assert_eq!(
+            db.set_user_role_preserving_admin("member", "admin").unwrap(),
+            AdminUpdateOutcome::Updated
+        );
+        assert_eq!(
+            db.set_user_role_preserving_admin("admin", "user").unwrap(),
+            AdminUpdateOutcome::Updated
+        );
+        assert_eq!(db.user_role("member").as_deref(), Some("admin"));
+        assert_eq!(db.user_role("admin").as_deref(), Some("user"));
+    }
+
+    #[test]
+    fn configured_admin_can_recover_when_no_admin_exists() {
+        let db = test_db();
+        db.register_user("owner", "$hash").unwrap();
+        assert_eq!(
+            db.promote_configured_admin_if_none("OWNER").unwrap(),
+            AdminBootstrapOutcome::Promoted
+        );
+        assert_eq!(db.user_role("owner").as_deref(), Some("admin"));
+        assert_eq!(
+            db.promote_configured_admin_if_none("missing").unwrap(),
+            AdminBootstrapOutcome::AlreadyConfigured
+        );
+    }
+
+    #[test]
+    fn legacy_user_database_migration_preserves_data_and_source() {
+        let dir = std::env::temp_dir().join(format!(
+            "leadgen-user-db-migration-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let central = Db::new(dir.join("central.db").to_str().unwrap()).unwrap();
+        central.register_user("candidate.name", "$hash").unwrap();
+        let legacy_path = legacy_user_db_path(&dir, "candidate.name");
+        let legacy = Db::new(legacy_path.to_str().unwrap()).unwrap();
+        legacy.set_setting("migration_test", "preserved").unwrap();
+        legacy.insert_lead(&sample_lead()).unwrap();
+
+        assert_eq!(central.migrate_user_data_files_with_dir(&dir).unwrap(), 1);
+        let target_path = dir.join(format!(
+            "user_{}.db",
+            username_file_key("candidate.name")
+        ));
+        let migrated = Db::new(target_path.to_str().unwrap()).unwrap();
+        assert_eq!(migrated.get_setting("migration_test").as_deref(), Some("preserved"));
+        assert_eq!(migrated.list_leads(None, None, None, 100).unwrap().len(), 1);
+        assert!(legacy_path.exists());
+        assert_eq!(database_table_row_counts(&legacy.conn()).unwrap(), database_table_row_counts(&migrated.conn()).unwrap());
+        assert_eq!(
+            central.get_setting("user_db_layout_version").as_deref(),
+            Some("2")
+        );
+        central.register_user("candidate_name", "$hash").unwrap();
+        let new_account_path = dir.join(format!(
+            "user_{}.db",
+            username_file_key("candidate_name")
+        ));
+        Db::new(new_account_path.to_str().unwrap()).unwrap();
+        assert_eq!(central.migrate_user_data_files_with_dir(&dir).unwrap(), 0);
+
+        drop(migrated);
+        drop(legacy);
+        drop(central);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_database_collision_aborts_migration_without_copying() {
+        let dir = std::env::temp_dir().join(format!(
+            "leadgen-user-db-collision-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let central = Db::new(dir.join("central.db").to_str().unwrap()).unwrap();
+        central.register_user("candidate.name", "$hash").unwrap();
+        central.register_user("candidate_name", "$hash").unwrap();
+        let legacy_path = legacy_user_db_path(&dir, "candidate.name");
+        let legacy = Db::new(legacy_path.to_str().unwrap()).unwrap();
+        legacy.set_setting("migration_test", "preserved").unwrap();
+
+        assert!(central.migrate_user_data_files_with_dir(&dir).is_err());
+        assert!(legacy_path.exists());
+        assert!(!dir
+            .join(format!("user_{}.db", username_file_key("candidate.name")))
+            .exists());
+        assert!(!dir
+            .join(format!("user_{}.db", username_file_key("candidate_name")))
+            .exists());
+
+        drop(legacy);
+        drop(central);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

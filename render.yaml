@@ -1,5 +1,5 @@
 # Render Blueprint — deploys both services to Render free tier via
-# https://render.com/docs/blueprint-spec. Connect this repo (github.com/Pratikeeyyyy/Work)
+# https://render.com/docs/blueprint-spec. Connect this repo (github.com/deepdrsn/LeadGen)
 # to Render and it provisions the two services below automatically.
 
 services:
@@ -7,7 +7,7 @@ services:
   - type: web
     name: leadgen-api
     runtime: docker
-    repo: https://github.com/Pratikeeyyyy/Work.git
+    repo: https://github.com/deepdrsn/LeadGen.git
     rootDir: backend
     plan: free
     healthCheckPath: /health
@@ -38,7 +38,7 @@ services:
   - type: web
     name: leadgen-web
     runtime: static
-    repo: https://github.com/Pratikeeyyyy/Work.git
+    repo: https://github.com/deepdrsn/LeadGen.git
     rootDir: frontend
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist

@@ -25,13 +25,15 @@ type AuthState = "checking" | "authed" | "guest";
 export default function App() {
   const [authState, setAuthState] = useState<AuthState>("checking");
   const [username, setUsername] = useState<string | null>(null);
+  const [role, setRole] = useState<string>("user");
   const [welcome, setWelcome] = useState(false);
   const sawWelcome = useRef(false);
   const { notify } = useToast();
 
-  const finisPreAuth = useCallback((authed: boolean, uname: string | null) => {
+  const finisPreAuth = useCallback((authed: boolean, uname: string | null, urole?: string | null) => {
     const token = auth.getToken();
     setUsername(uname);
+    setRole(urole ?? "user");
     setAuthState(authed && Boolean(token) ? "authed" : "guest");
   }, []);
 
@@ -39,10 +41,10 @@ export default function App() {
     setAuthState("checking");
     void api
       .authStatus()
-      .then((s) => finisPreAuth(s.authenticated, s.username))
+      .then((s) => finisPreAuth(s.authenticated, s.username, s.role))
       .catch(() => {
         // Backend unreachable: let the app try to render; pages will surface errors.
-        finisPreAuth(Boolean(auth.getToken()), null);
+        finisPreAuth(Boolean(auth.getToken()), null, "user");
       });
   }, [finisPreAuth]);
 
@@ -58,8 +60,9 @@ export default function App() {
       window.removeEventListener("leadgen:unauthorized", onUnauthorized);
   }, [check, notify]);
 
-  const handleAuthed = (uname: string) => {
+  const handleAuthed = (uname: string, urole = "user") => {
     setUsername(uname);
+    setRole(urole);
     setAuthState("authed");
     // Play the welcome animation once per session
     if (!sawWelcome.current) {
@@ -81,7 +84,7 @@ export default function App() {
   }
 
   return (
-    <SessionProvider username={username ?? "user"}>
+    <SessionProvider username={username ?? "user"} role={role}>
       {welcome && (
         <WelcomeOverlay
           username={username ?? "user"}

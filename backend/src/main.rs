@@ -2,6 +2,7 @@ mod api;
 mod auth;
 mod db;
 mod hunt;
+mod matching;
 mod models;
 mod scraper;
 
@@ -77,6 +78,28 @@ async fn main() {
     });
 
     let db = db::Db::new(&db_path).expect("failed to open database");
+    db.ensure_auth_rate_limits_schema()
+        .expect("failed to initialize authentication rate limits");
+    db.migrate_user_data_files()
+        .expect("failed to migrate per-user database filenames");
+
+    if let Ok(configured_admin) = std::env::var("LEADGEN_ADMIN_USER") {
+        let configured_admin = configured_admin.trim();
+        if !configured_admin.is_empty() {
+            match db
+                .promote_configured_admin_if_none(configured_admin)
+                .expect("failed to check configured administrator")
+            {
+                db::AdminBootstrapOutcome::Promoted => {
+                    tracing::info!("configured administrator account was enabled");
+                }
+                db::AdminBootstrapOutcome::UserNotFound => {
+                    tracing::warn!("LEADGEN_ADMIN_USER did not match an existing account");
+                }
+                db::AdminBootstrapOutcome::AlreadyConfigured => {}
+            }
+        }
+    }
 
     // Kick off the scheduled auto-discovery worker with a cloned handle.
     tokio::spawn(auto_discovery_loop(db.clone()));

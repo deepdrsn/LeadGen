@@ -38,6 +38,31 @@ pub struct NewLead {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateLead {
+    pub title: String,
+    pub description: String,
+    pub url: String,
+    pub budget: Option<String>,
+    pub location: Option<String>,
+    pub technologies: Option<String>,
+    pub client_name: Option<String>,
+    pub posted_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LeadFilters<'a> {
+    pub source: Option<&'a str>,
+    pub status: Option<&'a str>,
+    pub query: Option<&'a str>,
+    pub location_scope: Option<&'a str>,
+    pub location: Option<&'a str>,
+    pub employment_type: Option<&'a str>,
+    pub verification_status: Option<&'a str>,
+    pub min_score: Option<i64>,
+    pub limit: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Client {
     pub id: i64,
     pub lead_id: Option<i64>,
@@ -163,6 +188,16 @@ pub struct Application {
     pub lead_title: Option<String>,
     pub lead_url: Option<String>,
     pub lead_source: Option<String>,
+    #[serde(default)]
+    pub interview_date: Option<String>,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub resume_id: Option<i64>,
+    #[serde(default)]
+    pub draft_cover_letter: Option<String>,
+    #[serde(default)]
+    pub draft_proposal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,6 +207,14 @@ pub struct NewApplication {
     pub company: Option<String>,
     pub contact: Option<String>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub resume_id: Option<i64>,
+    #[serde(default)]
+    pub draft_cover_letter: Option<String>,
+    #[serde(default)]
+    pub draft_proposal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +230,16 @@ pub struct ApplicationUpdate {
     pub next_scheduled: Option<String>,
     pub notes: Option<String>,
     pub follow_up: bool,
+    #[serde(default)]
+    pub interview_date: Option<String>,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub resume_id: Option<i64>,
+    #[serde(default)]
+    pub draft_cover_letter: Option<String>,
+    #[serde(default)]
+    pub draft_proposal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -199,4 +252,17 @@ pub struct Resume {
     pub extracted_text: Option<String>,
     pub extracted_json: Option<serde_json::Value>,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpportunityMetadata {
+    pub lead_id: i64,
+    pub employment_type: Option<String>,
+    pub location_scope: Option<String>,
+    pub expiry_date: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub verification_status: String,
+    pub original_source_url: Option<String>,
+    pub duplicate_of: Option<i64>,
+    pub review_status: String,
 }

@@ -21,7 +21,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
       {!compact && (
         <div className="leading-tight">
           <p className="text-sm font-bold text-white">LeadGen</p>
-          <p className="text-[11px] text-slate-400">opportunities · skills · applications</p>
+          <p className="text-[11px] text-slate-400">Opportunity workspace</p>
         </div>
       )}
     </div>

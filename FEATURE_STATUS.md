@@ -2,6 +2,14 @@
 
 ## Post-audit implementation update
 
+### UI/UX redesign update
+
+- A single semantic light theme now replaces the competing palette and automatic dark-mode overrides.
+- Shared application shell, page headers, surfaces, forms, tables, modals, and loading states are more consistent.
+- Lead search is debounced to reduce repeated API requests.
+- Lead URL import, Discover scraping, application tracking, and profile editing now use real existing API routes instead of placeholder controls.
+- A 300 ms search debounce and smaller compiled CSS are implemented; live browser timing and viewport verification remain follow-up work.
+
 The following inherited audit gaps have been implemented since the initial audit:
 
 - Frontend TypeScript and Tailwind build mismatches were fixed.

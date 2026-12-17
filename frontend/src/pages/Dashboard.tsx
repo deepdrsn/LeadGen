@@ -39,38 +39,38 @@ export default function Dashboard() {
 
   if (loading || !stats) {
     return (
-      <div className="min-h-screen bg-white-lilac p-6 lg:p-8">
-        <div className="flex items-center justify-center py-24">
-          <Spinner className="h-8 w-8" />
-          <p className="mt-4 text-slate-500">Loading dashboard…</p>
+      <div className="grid min-h-[50vh] place-items-center">
+        <div className="flex flex-col items-center gap-3 text-slate-500">
+          <Spinner className="h-7 w-7" />
+          <p>Loading dashboard…</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="bg-white-lilac min-h-screen">
-      <div className="border-b border-slate-200 bg-white-lilac py-4">
-        <div className="max-w-7xl mx-auto px-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-slate-900">
-              {timeOfDayGreeting()}, {username}
-            </h1>
-            <Button
-              variant="gold"
-              size="sm"
-              onClick={() => navigator.clipboard.readText
-                ? navigator.clipboard.readText()
-                : alert("Clipboard not available")}
-            >
-              Copy Stats
-            </Button>
-          </div>
+    <div className="space-y-5">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">{timeOfDayGreeting()}, {username}</h1>
+          <p className="page-description">Your opportunity and application overview</p>
         </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<Icon name="copy" className="h-4 w-4" />}
+          onClick={async () => {
+            await navigator.clipboard.writeText(
+              `Leads: ${stats.total_leads}, Clients: ${stats.total_clients}, Applications: ${stats.total_applications}, Follow-ups due: ${stats.due_applications}`,
+            );
+            notify("Dashboard summary copied");
+          }}
+        >
+          Copy summary
+        </Button>
       </div>
 
-      <div className="max-w-7xl mx-auto p-6 lg:p-8">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* Stats cards */}
           {stats.total_leads > 0 ? (
             <StatCard
@@ -139,6 +139,5 @@ export default function Dashboard() {
           )}
         </div>
       </div>
-    </div>
   );
 }

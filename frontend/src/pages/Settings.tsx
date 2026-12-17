@@ -5,6 +5,7 @@ import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
+import Modal from "../components/Modal";
 
 const ALL_SOURCES = SOURCES.filter((s) => s !== "manual");
 
@@ -40,6 +41,9 @@ export default function Settings() {
   };
 
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileDraft, setProfileDraft] = useState<Profile | null>(null);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [uploadingResume, setUploadingResume] = useState(false);
@@ -96,6 +100,28 @@ export default function Settings() {
     }
   };
 
+  const openProfileEditor = () => {
+    if (profile) {
+      setProfileDraft({ ...profile, skills: [...profile.skills] });
+      setEditProfileOpen(true);
+    }
+  };
+
+  const saveProfile = async () => {
+    if (!profileDraft) return;
+    setSavingProfile(true);
+    try {
+      await api.saveProfile(profileDraft);
+      setProfile(profileDraft);
+      setEditProfileOpen(false);
+      notify("Profile saved");
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Failed to save profile", "error");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
   if (loadingProfile && !profile) {
     return (
       <div className="min-h-screen flex items-center justify-center py-24">
@@ -106,30 +132,79 @@ export default function Settings() {
   }
 
   return (
-    <div className="bg-white-lilac min-h-screen p-6 lg:p-8">
-      <div className="border-b border-slate-200 bg-white-lilac pb-4">
-        <div className="max-w-7xl mx-auto px-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-slate-900">
-              Settings
-            </h1>
-            <Button
-              variant="gold"
-              size="sm"
-              onClick={() => navigator.clipboard.readText
-                ? navigator.clipboard.readText()
-                : alert("Clipboard not available")}
-            >
-              Copy
-            </Button>
-          </div>
+    <div className="space-y-5">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Settings</h1>
+          <p className="page-description">Manage your profile, resume, discovery keywords, and sources</p>
         </div>
+        <Modal
+          open={editProfileOpen}
+          title="Edit profile"
+          onClose={() => setEditProfileOpen(false)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setEditProfileOpen(false)}>Cancel</Button>
+              <Button loading={savingProfile} onClick={() => void saveProfile()}>Save profile</Button>
+            </>
+          }
+        >
+          {profileDraft && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {([
+                ["name", "Name"],
+                ["title", "Title"],
+                ["email", "Email"],
+                ["location", "Location"],
+                ["rate", "Rate"],
+                ["experience", "Experience"],
+                ["availability", "Availability"],
+                ["portfolio", "Portfolio"],
+                ["linkedin", "LinkedIn"],
+                ["github", "GitHub"],
+              ] as const).map(([key, label]) => (
+                <div key={key}>
+                  <label className="block text-sm font-medium text-slate-700" htmlFor={`profile-${key}`}>{label}</label>
+                  <input
+                    id={`profile-${key}`}
+                    value={profileDraft[key] ?? ""}
+                    onChange={(e) => setProfileDraft((current) => current ? { ...current, [key]: e.target.value || null } : current)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                </div>
+              ))}
+              <div className="sm:col-span-2">
+                <label className="block text-sm font-medium text-slate-700" htmlFor="profile-skills">Skills</label>
+                <input
+                  id="profile-skills"
+                  value={profileDraft.skills.join(", ")}
+                  onChange={(e) => setProfileDraft((current) => current ? {
+                    ...current,
+                    skills: e.target.value.split(",").map((skill) => skill.trim()).filter(Boolean),
+                  } : current)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  placeholder="React, TypeScript, Rust"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-sm font-medium text-slate-700" htmlFor="profile-bio">Bio</label>
+                <textarea
+                  id="profile-bio"
+                  rows={3}
+                  value={profileDraft.bio ?? ""}
+                  onChange={(e) => setProfileDraft((current) => current ? { ...current, bio: e.target.value || null } : current)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+            </div>
+          )}
+        </Modal>
       </div>
 
-      <div className="mt-6 grid gap-6">
+      <div className="grid gap-6">
         {/* Profile section */}
         <div>
-          <h2 className="text-font-bold text-slate-900 mb-3">My Profile & CV</h2>
+          <h2 className="mb-3 font-semibold text-slate-900">My Profile & CV</h2>
           {profile ? (
             <div className="rounded-xl bg-white border border-slate-200 p-6">
               <div className="grid grid-cols-2 gap-4 mb-4">
@@ -174,7 +249,7 @@ export default function Settings() {
           ) : (
             <div className="rounded-xl border border-slate-300 bg-white/20 p-6 text-center">
               <Icon name="user" className="h-12 w-12 text-slate-400 mb-4" />
-              <h3 className="text-font-bold text-slate-600">Add your profile</h3>
+              <h3 className="font-semibold text-slate-700">Add your profile</h3>
               <p className="text-sm text-slate-500">
                 Complete your profile with skills, rate, location and bio to enable lead scoring and personalized outreach.
               </p>
@@ -182,9 +257,10 @@ export default function Settings() {
           )}
 
           <Button
-            variant="sunglow"
+            variant="secondary"
             size="sm"
-            onClick={() => notify("Profile editing coming soon")}
+            onClick={openProfileEditor}
+            disabled={!profile}
           >
             Edit Profile
           </Button>
@@ -192,7 +268,7 @@ export default function Settings() {
 
         {/* Resume section */}
         <div>
-          <h2 className="text-font-bold text-slate-900 mb-3">Resume</h2>
+          <h2 className="mb-3 font-semibold text-slate-900">Resume</h2>
           <div className="rounded-xl bg-white border border-slate-200 p-6">
             <input
               type="file"
@@ -263,7 +339,7 @@ export default function Settings() {
 
         {/* Keywords section */}
         <div>
-          <h2 className="text-font-bold text-slate-900 mb-3">Search Keywords</h2>
+          <h2 className="mb-3 font-semibold text-slate-900">Search Keywords</h2>
           <p className="text-sm text-slate-500 mb-3">
             Keywords help match leads with your skills. Use comma-separated terms.
           </p>
@@ -291,7 +367,7 @@ export default function Settings() {
 
         {/* Sources section */}
         <div>
-          <h2 className="text-font-bold text-slate-900 mb-3">Job Sources</h2>
+          <h2 className="mb-3 font-semibold text-slate-900">Job Sources</h2>
           <p className="text-sm text-slate-500 mb-3">
             Select which job sources to use when scraping.
           </p>

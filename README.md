@@ -96,3 +96,10 @@ Realistic expectation: this maximizes the number of tailored applications you ca
 
 - **Backend**: Rust, Axum 0.7, rusqlite (bundled SQLite), reqwest, rss
 - **Frontend**: React 18, TypeScript, Vite 6, Tailwind CSS v4, react-router-dom v6
+
+## UI and performance notes
+
+- The frontend uses one semantic light theme for consistent text, surfaces, borders, and form contrast.
+- Major routes use existing lazy loading and smaller route chunks.
+- Lead search is debounced before querying the API.
+- See `UI_UX_PERFORMANCE_AUDIT.md` for the implementation audit and measured build/test results.

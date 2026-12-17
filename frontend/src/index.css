@@ -1,251 +1,97 @@
 @import "tailwindcss";
 
-/* ------------------------------------------------------------------ */
-/* Design System Variables                                            */
-/* ------------------------------------------------------------------ */
-
-/* Color Palette A: Homepage — Green, Tangerine Yellow, Ivory */
 :root {
-  /* Homepage colors */
-  --color-green-primary: #009B4D;
-  --color-tangerine: #FFCC00;
-  --color-ivory: #FAF5E9;
-
-  /* Dashboard colors */
-  --color-white-lilac: #F8F8F9;
-  --color-dark-blue: #111439;
-
-  /* Professional/Financial colors */
-  --color-professional-blue: #002349;
-  --color-gold: #957C3D;
-
-  /* Special features colors */
-  --color-sunglow: #FFD43A;
-  --color-bakers-chocolate: #582C12;
-
-/  /* General UI colors (shared) */
-  --color-bg: var(--color-white-lilac);
-  --color-text: #111439;
-  --color-border: #ddd;
-  --color-muted: #666;
+  --app-bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-subtle: #f8fafc;
+  --text: #172033;
+  --text-muted: #64748b;
+  --border: #e2e8f0;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --sidebar: #111827;
 }
 
-/* Color Palette B: Dashboard/General — White Lilac and Dark Blue */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-bg: #111439;
-    --color-white-lilac: #F8F8F9;
-    --color-dark-blue: #111439;
-    --color-text: #FAF5E9;
-    --color-border: #333;
-    --color-muted: #aaa;
-  }
+* { box-sizing: border-box; }
+
+html {
+  min-width: 320px;
+  background: var(--app-bg);
 }
-
-/* Color Palette C: Professional/Financial — Blue and Gold */
-@media (prefers-color-scheme: light) {
-  .pro-blue { background: var(--color-professional-blue); color: var(--color-gold); }
-  .gold-accent { color: var(--color-gold); }
-}
-
-/* Color Palette D: Special Features — Sunglow Yellow and Baker's Chocolate */
-.sunglow-bg { background: var(--color-sunglow); }
-.chocolate-color { color: var(--color-bakers-chocolate); }
-
-/* ------------------------------------------------------------------ */
-/* Global typography and base styles                                  */
-/* ------------------------------------------------------------------ */
 
 body {
-  @apply bg-[var(--color-bg)] text-[var(--color-text)] font-medium tracking-normal antialiased;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--app-bg);
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* Smooth transitions */
-* {
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  transition-duration: 200ms;
-}
-
-/* ------------------------------------------------------------------ */
-/* Type scales                                                        */
-/* ------------------------------------------------------------------ */
-
-.h1 { @apply text-4xl sm:text-5xl font-extrabold leading-tight; }
-.h2 { @apply text-3xl sm:text-4xl font-bold leading-snug; }
-.h3 { @apply text-xl sm:text-2xl font-semibold leading-relaxed; }
-.h4 { @apply text-lg sm:text-xl font-medium; }
-.h5 { @apply text-base sm:text-lg font-medium; }
-
-.body { @apply text-sm leading-relaxed text-[var(--color-text)]; }
-.caption { @apply text-xs text-slate-600; }
-
-/* ------------------------------------------------------------------ */
-/* Buttons                                                            */
-/* ------------------------------------------------------------------ */
-
-.btn {
-  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2;
-  border: 1px solid transparent;
-}
-
-.btn-primary {
-  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-green-600 text-white hover:bg-green-500 focus:ring-green-500/30;
-}
-
-.btn-secondary {
-  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 focus:ring-slate-500/30;
-}
-
-.btn-ghost {
-  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 text-slate-600 hover:bg-slate-100 focus:ring-slate-500/30;
-}
-
-.btn-gold {
-  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 focus:ring-amber-500/30;
-}
-
-.btn-sunglow {
-  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-yellow-300 text-amber-950 hover:bg-yellow-400 focus:ring-yellow-300/30;
-}
-
-.btn-danger {
-  @apply inline-flex items-center justify-center rounded-md font-medium gap-2 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-offset-2 bg-rose-600 text-white hover:bg-rose-500 focus:ring-rose-500/30;
-}
-
-/* Button hover enhancements */
-.btn-primary:hover { @apply bg-green-600; }
-.btn-secondary:hover { @apply bg-slate-50; }
-.btn-gold:hover { @apply bg-amber-100; }
-.btn-sunglow:hover { @apply bg-yellow-300; }
-
-/* ------------------------------------------------------------------ */
-/* Cards                                                              */
-/* ------------------------------------------------------------------ */
+button, input, select, textarea { font: inherit; }
+button, a, input, select, textarea { outline-offset: 2px; }
+input::placeholder, textarea::placeholder { color: #94a3b8; opacity: 1; }
 
 .card {
-  @apply rounded-xl bg-white border border-slate-200 shadow-sm shadow-slate-50/50;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
 }
 
-.card-lilac {
-  @apply rounded-xl bg-[var(--color-white-lilac)] border border-slate-200 shadow-sm;
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
 }
 
-.card-pro {
-  @apply rounded-xl bg-[var(--color-professional-blue)] text-[var(--color-gold)] border border-amber-200/20 shadow-sm;
+.page-title {
+  margin: 0;
+  color: #172033;
+  font-size: clamp(20px, 2vw, 24px);
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
-.card-sunglow {
-  @apply rounded-xl bg-[var(--color-sunglow)] text-[var(--color-bakers-chocolate)] border border-amber-950/20 shadow-sm;
+.page-description {
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Layout                                                             */
-/* ------------------------------------------------------------------ */
-
-.sidebar {
-  @apply w-64 h-screen bg-white border-r border-slate-200 flex flex-col;
+.table-shell {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
 }
 
-.sidebar-dark {
-  @apply w-64 h-screen bg-[var(--color-dark-blue)] text-white flex flex-col;
+.table-shell table { min-width: 760px; }
+.table-shell th {
+  background: var(--surface-subtle);
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
+.table-shell td { color: #475569; }
+.table-shell tbody tr:hover td { background: #f8fafc; }
 
-.top-nav {
-  @apply flex h-14 items-center justify-between px-6 border-b border-slate-200;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
-
-.top-nav-dark {
-  @apply flex h-14 items-center justify-between px-6 border-b border-slate-600/30 bg-[var(--color-dark-blue)];
-}
-
-/* ------------------------------------------------------------------ */
-/* Forms                                                              */
-/* ------------------------------------------------------------------ */
-
-.input {
-  @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-600 focus:outline-none focus:ring-indigo-500/20;
-}
-
-.input-dark {
-  @apply w-full rounded-lg border border-slate-600 bg-[var(--color-bg)] px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-indigo-500/20;
-}
-
-.input:focus {
-  @apply border-indigo-600 ring-indigo-500/20;
-}
-
-/* ------------------------------------------------------------------ */
-/* Tables                                                             */
-/* ------------------------------------------------------------------ */
-
-.table {
-  @apply w-full text-sm;
-}
-
- th {
-  @apply border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500;
-}
-
- td {
-  @apply border-b border-slate-100 px-4 py-3;
-}
-
- tr:hover {
-  @apply bg-slate-50;
-}
-
-/* ------------------------------------------------------------------ */
-/* Status badges (keep existing Badge component, just update colors)    */
-/* ------------------------------------------------------------------ */
-
-.badge-primary { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium; }
-.badge-green { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-green-100 text-green-800; }
-.badge-gold { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-800; }
-.badge-sunglow { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-yellow-300 text-amber-950; }
-.badge-chocolate { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-950 text-yellow-300; }
-
-/* ------------------------------------------------------------------ */
-/* Empty state                                                        */
-/* ------------------------------------------------------------------ */
-
-.empty-state {
-  @apply rounded-xl border border-slate-300 bg-white p-12 text-center;
-}
-
-/* ------------------------------------------------------------------ */
-/* Gradient utilities (subtle, professional)                         */
-/* ------------------------------------------------------------------ */
-
-.gradient-hero {
-  background: linear-gradient(135deg, #009B4D 0%, #FFCC00 100%);
-}
-
-.gradient-lilac {
-  background: linear-gradient(135deg, #F8F8F9 0%, #FFFFFF 100%);
-}
-
-.gradient-pro {
-  background: linear-gradient(135deg, #002349 0%, #957C3D 100%);
-}
-
-.gradient-sunglow {
-  background: linear-gradient(135deg, #FFD43A 0%, #FFE86F 100%);
-}
-
-/* ------------------------------------------------------------------ */
-/* Specific page layouts                                              */
-/* ------------------------------------------------------------------ */
-
-/* Homepage hero */
-.hero-green { @apply bg-gradient-to-br from-green-600 to-yellow-400 text-white; }
-.hero-green .h1 { @apply text-5xl sm:text-6xl; }
-.hero-green .p { @apply text-lg; }
-
-/* Dashboard overview */
-.dashboard-grid {
-  @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4;
-}
-
-/* Table row status cell */
-.status-cell { @apply px-3 py-1 rounded text-xs font-medium; }

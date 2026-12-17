@@ -225,3 +225,20 @@ Completed under user approval:
 - Removed the Solidity/Hardhat package and deployment instructions.
 - Retained ordinary client management, lead conversion, opportunity discovery, and application tracking.
 
+## UI/UX and performance phase
+
+Completed:
+
+- Consolidated the frontend design system into one coherent light theme.
+- Fixed stale utility names and low-contrast/visibility paths.
+- Standardized major page headers and responsive table surfaces.
+- Debounced Leads search.
+- Wired Lead import, Discover scrape/tracking, Dashboard summary, and Settings profile editing.
+- Verified frontend build/tests and Rust check/tests.
+
+Remaining:
+
+- Browser automation screenshots at 1920x1080, 1366x768, 768x1024, and 390x844.
+- Production API timing with representative per-user data.
+- Optional profile normalization and expanded mobile card/table presentation.
+

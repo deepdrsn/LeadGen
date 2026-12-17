@@ -21,16 +21,25 @@ const initialFilters: Filters = { q: "", status: "", source: "" };
 export default function Leads() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [filters, setFilters] = useState<Filters>(initialFilters);
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importUrl, setImportUrl] = useState("");
+  const [importing, setImporting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Lead | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const { notify } = useToast();
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(filters.q), 300);
+    return () => window.clearTimeout(timer);
+  }, [filters.q]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const l = await api.listLeads({
-        q: filters.q || undefined,
+        q: debouncedQuery || undefined,
         status: filters.status || undefined,
         source: filters.source || undefined,
       });
@@ -40,7 +49,7 @@ export default function Leads() {
     } finally {
       setLoading(false);
     }
-  }, [notify, filters]);
+  }, [notify, debouncedQuery, filters.status, filters.source]);
 
   useEffect(() => {
     void load();
@@ -56,24 +65,43 @@ export default function Leads() {
     }
   };
 
+  const importLead = async () => {
+    if (!importUrl.trim()) {
+      notify("Enter an opportunity URL", "error");
+      return;
+    }
+    setImporting(true);
+    try {
+      const result = await api.importLeadUrl(importUrl.trim());
+      notify(result.message || "Opportunity imported");
+      setImportOpen(false);
+      setImportUrl("");
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Import failed", "error");
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
-    <div className="bg-white-lilac min-h-screen p-6 lg:p-8">
-      <div className="border-b border-slate-200 bg-white-lilac pb-4">
-        <div className="max-w-7xl mx-auto px-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-slate-900">Leads</h1>
-            <Button
-              variant="sunglow"
-              size="sm"
-              onClick={() => navigator.clipboard.writeText("Add lead URL")}
-            >
-              Add URL
-            </Button>
-          </div>
+    <div className="space-y-5">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Leads</h1>
+          <p className="page-description">Review, score, and manage discovered opportunities</p>
         </div>
+        <Button
+          variant="primary"
+          size="sm"
+          icon={<Icon name="plus" className="h-4 w-4" />}
+          onClick={() => setImportOpen(true)}
+        >
+          Import URL
+        </Button>
       </div>
 
-      <div className="mt-6 rounded-xl bg-white border border-slate-200 p-6">
+      <div className="card p-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-6">
           {/* Filters */}
           <div className="sm:col-span-2">
@@ -128,8 +156,8 @@ export default function Leads() {
 
           {/* Action buttons */}
           <div className="sm:col-span-4 flex gap-2">
-            <Button variant="green" size="sm" onClick={() => notify("New lead flow coming soon")}>
-              New Lead
+            <Button variant="green" size="sm" onClick={() => setImportOpen(true)}>
+              Import Lead
             </Button>
           </div>
         </div>
@@ -163,7 +191,7 @@ export default function Leads() {
               {leads.map((lead) => (
                 <tr
                   key={lead.id}
-                  className="border-b border-slate-100 hover:bg-sunge low transition-colors"
+                  className="border-b border-slate-100 transition-colors hover:bg-slate-50"
                 >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
@@ -275,6 +303,30 @@ export default function Leads() {
           </footer>
         </Modal>
       )}
+
+      <Modal
+        open={importOpen}
+        title="Import opportunity"
+        onClose={() => setImportOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setImportOpen(false)}>Cancel</Button>
+            <Button loading={importing} onClick={() => void importLead()}>Import</Button>
+          </>
+        }
+      >
+        <label className="block text-sm font-medium text-slate-700" htmlFor="lead-url">
+          Opportunity URL
+        </label>
+        <input
+          id="lead-url"
+          type="url"
+          value={importUrl}
+          onChange={(e) => setImportUrl(e.target.value)}
+          placeholder="https://..."
+          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+        />
+      </Modal>
     </div>
   );
 }

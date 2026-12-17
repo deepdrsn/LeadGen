@@ -8,6 +8,7 @@ import EmptyState from "../components/EmptyState";
 import ScorePill from "../components/ScorePill";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
+import { useNavigate } from "react-router-dom";
 
 type Tab = "discover" | "due";
 
@@ -29,10 +30,12 @@ function sourceLabel(source: string): string {
 }
 
 export default function Discover() {
+  const navigate = useNavigate();
   const [leds, setLeds] = useState<Lead[]>([]);
   const [tab, setTab] = useState<Tab>("discover");
   const [loading, setLoading] = useState(true);
   const [keywordsText, setKeywordsText] = useState("");
+  const [scraping, setScraping] = useState(false);
   const { notify } = useToast();
 
   const load = useCallback(async () => {
@@ -70,14 +73,29 @@ export default function Discover() {
 
   const applicableLeads = leds.filter(applyFilter);
 
+  const runScrape = async () => {
+    setScraping(true);
+    try {
+      const result = await api.scrape();
+      notify(`Discovery scrape completed — ${result.inserted} new lead${result.inserted === 1 ? "" : "s"}`);
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Scrape failed", "error");
+    } finally {
+      setScraping(false);
+    }
+  };
+
   return (
-    <div className="bg-white-lilac min-h-screen p-6 lg:p-8">
-      <div className="border-b border-slate-200 bg-white-lilat py-4">
-        <div className="max-w-7xl mx-auto px-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-slate-900">Discover</h1>
+    <div className="space-y-5">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Discover</h1>
+          <p className="page-description">Find and review opportunities across enabled sources</p>
+        </div>
+        <div className="flex gap-2">
             <Button
-              variant="sunglow"
+              variant="secondary"
               size="sm"
               onClick={() => setTab("due" as Tab)}
             >
@@ -92,7 +110,6 @@ export default function Discover() {
                 All Leads
               </Button>
             )}
-          </div>
         </div>
       </div>
 
@@ -127,10 +144,10 @@ export default function Discover() {
           </div>
 
           <div className="flex gap-2">
-            <Button variant="green" size="sm" onClick={() => notify("Run scrape")}>
-              Run Scrape
+            <Button variant="primary" size="sm" loading={scraping} onClick={() => void runScrape()}>
+              Run scrape
             </Button>
-            <Button variant="sunglow" size="sm" onClick={() => notify("Import URL flow")}>
+            <Button variant="secondary" size="sm" onClick={() => window.location.assign("/leads")}>
               Import URL
             </Button>
           </div>
@@ -194,7 +211,7 @@ export default function Discover() {
                         variant="secondary"
                         size="sm"
                         icon={<Icon name="edit" className="h-3.5 w-3.5" />}
-                        onClick={() => notify("Edit lead")}
+                        onClick={() => navigate("/leads")}
                       >
                         Edit
                       </Button>
@@ -202,9 +219,14 @@ export default function Discover() {
                         variant="green"
                         size="sm"
                         icon={<Icon name="send" className="h-3.5 w-3.5" />}
-                        onClick={() => {
-                          // Track application
-                          notify("Track application flow");
+                        onClick={async () => {
+                          try {
+                            await api.addApplication({ lead_id: lead.id });
+                            notify("Application tracking started");
+                            await load();
+                          } catch (e) {
+                            notify(e instanceof Error ? e.message : "Failed to track application", "error");
+                          }
                         }}
                       >
                         Track
@@ -222,7 +244,7 @@ export default function Discover() {
       <div className="mt-6">
         {tab === "due" && (
           <div className="rounded-xl bg-white border border-slate-200 p-6">
-            <h2 className="text-font-bold text-slate-900 mb-4">Due for Follow-up</h2>
+            <h2 className="mb-4 font-semibold text-slate-900">Due for Follow-up</h2>
             {leds.length === 0 ? (
               <p className="text-sm text-slate-500">No leads to show.</p>
             ) : (

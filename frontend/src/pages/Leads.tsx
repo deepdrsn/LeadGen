@@ -9,6 +9,7 @@ import EmptyState from "../components/EmptyState";
 import Modal from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
+import { useLocation, useNavigate } from "react-router-dom";
 
 interface Filters {
   q: string;
@@ -19,6 +20,8 @@ interface Filters {
 const initialFilters: Filters = { q: "", status: "", source: "" };
 
 export default function Leads() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -27,6 +30,7 @@ export default function Leads() {
   const [importing, setImporting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Lead | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const { notify } = useToast();
 
@@ -55,6 +59,14 @@ export default function Leads() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    const editLeadId = (location.state as { editLeadId?: number } | null)?.editLeadId;
+    if (!editLeadId || loading) return;
+    const lead = leads.find((item) => item.id === editLeadId);
+    if (lead) setEditing(lead);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [leads, loading, location.pathname, location.state, navigate]);
+
   const deleteLead = async (id: number) => {
     try {
       await api.deleteLead(id);
@@ -62,6 +74,30 @@ export default function Leads() {
       void load();
     } catch (e) {
       notify(e instanceof Error ? e.message : "Delete failed", "error");
+    }
+  };
+
+  const saveLead = async () => {
+    if (!editing) return;
+    setSavingEdit(true);
+    try {
+      await api.updateLead(editing.id, {
+        title: editing.title,
+        description: editing.description,
+        url: editing.url,
+        budget: editing.budget,
+        location: editing.location,
+        technologies: editing.technologies,
+        client_name: editing.client_name,
+        posted_date: editing.posted_date,
+      });
+      notify("Opportunity updated");
+      setEditing(null);
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Failed to update opportunity", "error");
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -249,41 +285,84 @@ export default function Leads() {
           open
           title="Edit lead"
           onClose={() => setEditing(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
+              <Button loading={savingEdit} onClick={() => void saveLead()}>Save</Button>
+            </>
+          }
         >
           <div className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-700">Title</label>
+              <label className="block text-sm font-medium text-slate-700" htmlFor="edit-lead-title">Title</label>
               <input
+                id="edit-lead-title"
                 value={editing.title}
-                readOnly
+                onChange={(event) => setEditing({ ...editing, title: event.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
                 placeholder="Lead title"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-700">Description</label>
+              <label className="block text-sm font-medium text-slate-700" htmlFor="edit-lead-description">Description</label>
               <textarea
+                id="edit-lead-description"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
                 rows={3}
                 value={editing.description}
-                readOnly
+                onChange={(event) => setEditing({ ...editing, description: event.target.value })}
                 placeholder="Description"
               ></textarea>
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-700">URL</label>
+              <label className="block text-sm font-medium text-slate-700" htmlFor="edit-lead-url">URL</label>
               <input
+                id="edit-lead-url"
                 value={editing.url}
-                readOnly
+                onChange={(event) => setEditing({ ...editing, url: event.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
                 placeholder="https://..."
               />
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm font-medium text-slate-700" htmlFor="edit-lead-location">
+                Location
+                <input
+                  id="edit-lead-location"
+                  value={editing.location ?? ""}
+                  onChange={(event) => setEditing({ ...editing, location: event.target.value || null })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700" htmlFor="edit-lead-budget">
+                Budget
+                <input
+                  id="edit-lead-budget"
+                  value={editing.budget ?? ""}
+                  onChange={(event) => setEditing({ ...editing, budget: event.target.value || null })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700" htmlFor="edit-lead-client">
+                Company or client
+                <input
+                  id="edit-lead-client"
+                  value={editing.client_name ?? ""}
+                  onChange={(event) => setEditing({ ...editing, client_name: event.target.value || null })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700" htmlFor="edit-lead-skills">
+                Skills (comma-separated)
+                <input
+                  id="edit-lead-skills"
+                  value={editing.technologies ?? ""}
+                  onChange={(event) => setEditing({ ...editing, technologies: event.target.value || null })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </label>
+            </div>
           </div>
-          <footer>
-            <Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
-            <Button variant="green" onClick={() => setEditing(null)}>Save</Button>
-          </footer>
         </Modal>
       )}
 

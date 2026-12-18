@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import { APPLICATION_STATUSES, type Application } from "../types";
+import { APPLICATION_STATUSES, type Application, type ApplicationHistoryEvent } from "../types";
 import { timeAgo } from "../lib/format";
 import { Badge, displayLabel, statusTone } from "../components/Badge";
 import Button from "../components/Button";
@@ -9,6 +9,7 @@ import EmptyState from "../components/EmptyState";
 import Modal from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
+import { useSearchParams } from "react-router-dom";
 
 const STAGES: { status: string; label: string; tone: string }[] = [
   { status: "saved", label: "Saved", tone: "text-slate-600" },
@@ -25,18 +26,27 @@ export default function Applications() {
   const [apps, setApps] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Application | null>(null);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [history, setHistory] = useState<Record<number, ApplicationHistoryEvent[]>>({});
+  const [historyLoading, setHistoryLoading] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const dueOnly = searchParams.get("due") === "1";
   const { notify } = useToast();
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setApps(await api.listApplications());
+      setLoadError(null);
+      setApps(await (dueOnly ? api.applicationsDue() : api.listApplications()));
     } catch (e) {
-      notify(e instanceof Error ? e.message : "Failed to load applications", "error");
+      const message = e instanceof Error ? e.message : "Failed to load applications";
+      setLoadError(message);
+      notify(message, "error");
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [dueOnly, notify]);
 
   useEffect(() => {
     void load();
@@ -62,10 +72,41 @@ export default function Applications() {
     }
   };
 
+  const toggleHistory = async (app: Application) => {
+    if (history[app.id]) {
+      setHistory((current) => {
+        const next = { ...current };
+        delete next[app.id];
+        return next;
+      });
+      return;
+    }
+    setHistoryLoading(app.id);
+    try {
+      const events = await api.applicationHistory(app.id);
+      setHistory((current) => ({ ...current, [app.id]: events }));
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Failed to load application history", "error");
+    } finally {
+      setHistoryLoading(null);
+    }
+  };
+
+  const visibleApps = apps.filter((app) => !statusFilter || app.status === statusFilter);
+
   if (loading) {
     return (
       <div className="grid place-items-center py-24">
         <Spinner className="h-8 w-8" />
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="space-y-4 py-10 text-center">
+        <p className="text-sm text-rose-600">{loadError}</p>
+        <Button variant="secondary" onClick={() => void load()}>Retry</Button>
       </div>
     );
   }
@@ -79,15 +120,37 @@ export default function Applications() {
         </p>
       </div>
 
-      {apps.length === 0 ? (
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <label className="text-sm font-medium text-slate-700">
+          Filter by status
+          <select
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+            className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2"
+          >
+            <option value="">All statuses</option>
+            {APPLICATION_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+          </select>
+        </label>
+        <Button
+          variant={dueOnly ? "primary" : "secondary"}
+          onClick={() => setSearchParams(dueOnly ? {} : { due: "1" })}
+        >
+          {dueOnly ? "Show all applications" : "Show follow-ups due"}
+        </Button>
+      </div>
+
+      {visibleApps.length === 0 ? (
         <EmptyState
           icon="activity"
-          title="No applications tracked"
-          hint="Open a lead, generate an outreach draft, then track it as an application here when you apply."
+          title={statusFilter ? `No ${statusFilter} applications` : dueOnly ? "No follow-ups due" : "No applications tracked"}
+          hint={dueOnly
+            ? "Applications needing follow-up will appear here."
+            : "Open a lead, generate an outreach draft, then track it as an application here when you apply."}
         />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
-          {apps.map((app) => {
+          {visibleApps.map((app) => {
             const adv = app.status === "applied" || app.status === "replied" || app.status === "interviewed";
             return (
               <div
@@ -183,7 +246,26 @@ export default function Applications() {
                   <Button variant="secondary" size="sm" onClick={() => setEditing(app)}>
                     Edit
                   </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={historyLoading === app.id}
+                    onClick={() => void toggleHistory(app)}
+                  >
+                    {history[app.id] ? "Hide history" : "History"}
+                  </Button>
                 </div>
+                {history[app.id] && (
+                  <ol className="mt-3 space-y-2 border-l border-slate-200 pl-4 text-xs text-slate-600">
+                    {history[app.id].map((event) => (
+                      <li key={event.id}>
+                        <span className="font-medium">{displayLabel(event.event_type)}: {displayLabel(event.status)}</span>
+                        <span className="ml-2">{timeAgo(event.occurred_at)}</span>
+                        {event.note && <p className="mt-0.5">{event.note}</p>}
+                      </li>
+                    ))}
+                  </ol>
+                )}
               </div>
             );
           })}
@@ -218,6 +300,9 @@ function EditApplicationModal({
   const [contact, setContact] = useState(app.contact ?? "");
   const [next, setNext] = useState(app.next_scheduled ?? "");
   const [notes, setNotes] = useState(app.notes ?? "");
+  const [appliedAt, setAppliedAt] = useState(app.applied_at?.slice(0, 10) ?? "");
+  const [interviewDate, setInterviewDate] = useState(app.interview_date?.slice(0, 10) ?? "");
+  const [outcome, setOutcome] = useState(app.outcome ?? "");
   const [saving, setSaving] = useState(false);
   const { notify } = useToast();
 
@@ -226,10 +311,13 @@ function EditApplicationModal({
     try {
       await api.updateApplication(app.id, {
         status,
-        company: company || null,
-        contact: contact || null,
-        next_scheduled: next || null,
-        notes: notes || null,
+        company,
+        contact,
+        next_scheduled: next,
+        notes,
+        applied_at: appliedAt,
+        interview_date: interviewDate,
+        outcome,
         follow_up: false,
       });
       notify("Application updated");
@@ -285,6 +373,20 @@ function EditApplicationModal({
             </label>
             <input id="app-company" className={input} value={company} onChange={(e) => setCompany(e.target.value)} />
           </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className={label} htmlFor="app-applied-at">Application date</label>
+              <input id="app-applied-at" type="date" className={input} value={appliedAt} onChange={(event) => setAppliedAt(event.target.value)} />
+            </div>
+            <div>
+              <label className={label} htmlFor="app-interview-date">Interview date</label>
+              <input id="app-interview-date" type="date" className={input} value={interviewDate} onChange={(event) => setInterviewDate(event.target.value)} />
+            </div>
+          </div>
+          <div>
+            <label className={label} htmlFor="app-outcome">Outcome</label>
+            <input id="app-outcome" className={input} value={outcome} onChange={(event) => setOutcome(event.target.value)} />
+          </div>
           <div>
             <label className={label} htmlFor="app-contact">
               Contact
@@ -296,7 +398,7 @@ function EditApplicationModal({
           <label className={label} htmlFor="app-next">
             Next follow-up (when)
           </label>
-          <input id="app-next" className={input} value={next} onChange={(e) => setNext(e.target.value)} placeholder="e.g. Wed after 10am" />
+          <input id="app-next" className={input} value={next} onChange={(e) => setNext(e.target.value)} placeholder="YYYY-MM-DD HH:MM" />
         </div>
         <div>
           <label className={label} htmlFor="app-notes">

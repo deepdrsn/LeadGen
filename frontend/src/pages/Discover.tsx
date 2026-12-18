@@ -10,8 +10,7 @@ import Modal from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
 import { useNavigate } from "react-router-dom";
-
-type Tab = "discover" | "due";
+import type { OpportunityFreshness } from "../types";
 
 interface DiscoveryFilters {
   source: string;
@@ -51,7 +50,17 @@ function sourceLabel(source: string): string {
 export default function Discover() {
   const navigate = useNavigate();
   const [leds, setLeds] = useState<Lead[]>([]);
-  const [tab, setTab] = useState<Tab>("discover");
+  const [freshness, setFreshness] = useState<OpportunityFreshness[]>([]);
+  const [duplicates, setDuplicates] = useState<Array<{
+    id: number;
+    lead_id: number;
+    duplicate_lead_id: number;
+    similarity: number;
+    review_status: string;
+    created_at: string;
+    lead_title: string;
+    duplicate_title: string;
+  }>>([]);
   const [loading, setLoading] = useState(true);
   const [keywordsText, setKeywordsText] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -63,6 +72,7 @@ export default function Discover() {
   } | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [scraping, setScraping] = useState(false);
+  const [detectingDuplicates, setDetectingDuplicates] = useState(false);
   const { notify } = useToast();
 
   useEffect(() => {
@@ -73,16 +83,22 @@ export default function Discover() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const l = await api.listLeads({
-        q: debouncedQuery || undefined,
-        source: filters.source || undefined,
-        location_scope: filters.location_scope || undefined,
-        location: filters.location || undefined,
-        employment_type: filters.employment_type || undefined,
-        verification_status: filters.verification_status || undefined,
-        min_score: filters.min_score === "" ? undefined : Number(filters.min_score),
-      });
+      const [l, currentFreshness, duplicatePairs] = await Promise.all([
+        api.listLeads({
+          q: debouncedQuery || undefined,
+          source: filters.source || undefined,
+          location_scope: filters.location_scope || undefined,
+          location: filters.location || undefined,
+          employment_type: filters.employment_type || undefined,
+          verification_status: filters.verification_status || undefined,
+          min_score: filters.min_score === "" ? undefined : Number(filters.min_score),
+        }),
+        api.listOpportunityFreshness(),
+        api.listDuplicates(),
+      ]);
       setLeds(l);
+      setFreshness(currentFreshness);
+      setDuplicates(duplicatePairs);
     } catch (e) {
       notify(e instanceof Error ? e.message : "Failed to load leads", "error");
     } finally {
@@ -94,14 +110,6 @@ export default function Discover() {
     void load();
   }, [load]);
 
-  const applyFilter = (lead: Lead) => {
-    if (tab === "due") {
-      // Show leads that haven't been applied yet
-      return lead.status !== "applied" && lead.status !== "replied" && lead.status !== "interviewed" && lead.status !== "offered" && lead.status !== "hired";
-    }
-    return true;
-  };
-
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center py-24">
@@ -111,18 +119,56 @@ export default function Discover() {
     );
   }
 
-  const applicableLeads = leds.filter(applyFilter);
-
   const runScrape = async () => {
     setScraping(true);
     try {
       const result = await api.scrape();
-      notify(`Discovery scrape completed — ${result.inserted} new lead${result.inserted === 1 ? "" : "s"}`);
+      if (result.errors.length > 0) {
+        notify(
+          `Discovery added ${result.inserted} opportunities; ${result.errors[0]}`,
+          "error",
+        );
+      } else {
+        notify(`Discovery scrape completed — ${result.inserted} new lead${result.inserted === 1 ? "" : "s"}`);
+      }
       await load();
     } catch (e) {
       notify(e instanceof Error ? e.message : "Scrape failed", "error");
     } finally {
       setScraping(false);
+    }
+  };
+
+  const detectDuplicates = async () => {
+    setDetectingDuplicates(true);
+    try {
+      const result = await api.detectDuplicates();
+      await load();
+      notify(`${result.stored} duplicate candidate${result.stored === 1 ? "" : "s"} reviewed`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Duplicate detection failed", "error");
+    } finally {
+      setDetectingDuplicates(false);
+    }
+  };
+
+  const reviewDuplicate = async (id: number, status: "confirmed_duplicate" | "dismissed") => {
+    try {
+      await api.resolveDuplicate(id, status);
+      notify(status === "dismissed" ? "Duplicate suggestion dismissed" : "Duplicate confirmed");
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Could not save duplicate review", "error");
+    }
+  };
+
+  const updateFreshness = async (leadId: number, status: "active" | "expired") => {
+    try {
+      await api.updateOpportunityFreshness(leadId, status);
+      notify(`Opportunity marked ${status}`);
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Could not update listing status", "error");
     }
   };
 
@@ -144,6 +190,8 @@ export default function Discover() {
     }
   };
 
+  const freshnessByLead = new Map(freshness.map((item) => [item.lead_id, item]));
+
   return (
     <div className="space-y-5">
       <div className="page-header">
@@ -155,19 +203,10 @@ export default function Discover() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setTab("due" as Tab)}
+              onClick={() => navigate("/applications?due=1")}
             >
-              Due {tab === "due" ? "(Follow-ups)" : ""}
+              Follow-ups due
             </Button>
-            {tab !== "discover" && (
-              <Button
-                variant="green"
-                size="sm"
-                onClick={() => setTab("discover" as Tab)}
-              >
-                All Leads
-              </Button>
-            )}
         </div>
       </div>
 
@@ -212,7 +251,7 @@ export default function Discover() {
             <Button variant="primary" size="sm" loading={scraping} onClick={() => void runScrape()}>
               Run scrape
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => window.location.assign("/leads")}>
+            <Button variant="secondary" size="sm" onClick={() => navigate("/leads")}>
               Import URL
             </Button>
           </div>
@@ -295,13 +334,42 @@ export default function Discover() {
         </div>
       </div>
 
-      {applicableLeads.length === 0 ? (
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-semibold text-slate-900">Duplicate review</h2>
+            <p className="text-sm text-slate-500">Suggestions never delete or merge opportunities automatically.</p>
+          </div>
+          <Button variant="secondary" size="sm" loading={detectingDuplicates} onClick={() => void detectDuplicates()}>
+            Find duplicates
+          </Button>
+        </div>
+        {duplicates.filter((item) => item.review_status === "needs_review").length > 0 ? (
+          <div className="mt-3 space-y-2">
+            {duplicates
+              .filter((item) => item.review_status === "needs_review")
+              .map((item) => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-sm">
+                  <span className="text-slate-700">
+                    {item.lead_title} / {item.duplicate_title} ({Math.round(item.similarity * 100)}% similar)
+                  </span>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => void reviewDuplicate(item.id, "dismissed")}>Not duplicate</Button>
+                    <Button size="sm" variant="danger" onClick={() => void reviewDuplicate(item.id, "confirmed_duplicate")}>Confirm duplicate</Button>
+                  </div>
+                </div>
+              ))}
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-slate-500">No duplicate suggestions awaiting review.</p>
+        )}
+      </section>
+
+      {leds.length === 0 ? (
         <EmptyState
           icon="search"
-          title={tab === "due" ? "No due leads" : "No leads found"}
-          hint={tab === "due"
-            ? "All your leads have been applied or are in progress. Check your Applications page."
-            : "Try different keywords or sources."}
+          title="No leads found"
+          hint="Try different keywords or sources."
         />
       ) : (
         <div className="mt-6 overflow-x-auto">
@@ -317,7 +385,9 @@ export default function Discover() {
               </tr>
             </thead>
             <tbody>
-              {applicableLeads.map((lead) => (
+              {leds.map((lead) => {
+                const listingFreshness = freshnessByLead.get(lead.id);
+                return (
                 <tr
                   key={lead.id}
                   className="border-b border-slate-100 hover:bg-slate-50 transition-colors"
@@ -341,6 +411,13 @@ export default function Discover() {
                     <Badge tone={statusTone(lead.status)} className="px-2 py-0.5 text-xs">
                       {displayLabel(lead.status)}
                     </Badge>
+                    {listingFreshness && (
+                      <div className="mt-1">
+                        <Badge tone={statusTone(listingFreshness.availability_status)} className="px-2 py-0.5 text-xs">
+                          {displayLabel(listingFreshness.availability_status)}
+                        </Badge>
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-3">
                     <p className="text-sm text-slate-500">{lead.location || "—"}</p>
@@ -356,11 +433,30 @@ export default function Discover() {
                       >
                         Fit details
                       </Button>
+                      {listingFreshness?.availability_status !== "active" && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void updateFreshness(lead.id, "active")}
+                          title="Use after confirming the listing is still available at its source"
+                        >
+                          Mark active
+                        </Button>
+                      )}
+                      {listingFreshness?.availability_status !== "expired" && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void updateFreshness(lead.id, "expired")}
+                        >
+                          Mark expired
+                        </Button>
+                      )}
                       <Button
                         variant="secondary"
                         size="sm"
                         icon={<Icon name="edit" className="h-3.5 w-3.5" />}
-                        onClick={() => navigate("/leads")}
+                        onClick={() => navigate("/leads", { state: { editLeadId: lead.id } })}
                       >
                         Edit
                       </Button>
@@ -383,27 +479,13 @@ export default function Discover() {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
 
-      {/* Tab panels */}
-      <div className="mt-6">
-        {tab === "due" && (
-          <div className="rounded-xl bg-white border border-slate-200 p-6">
-            <h2 className="mb-4 font-semibold text-slate-900">Due for Follow-up</h2>
-            {leds.length === 0 ? (
-              <p className="text-sm text-slate-500">No leads to show.</p>
-            ) : (
-              <p className="text-sm text-slate-500">
-                {leds.length} leads need attention. Move them through the pipeline on the Applications page.
-              </p>
-            )}
-          </div>
-        )}
-      </div>
       <Modal
         open={Boolean(detailsLead)}
         title={`Recommendation details: ${detailsLead?.title ?? ""}`}

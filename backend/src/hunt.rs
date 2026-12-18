@@ -141,6 +141,7 @@ impl Profile {
 // Scoring
 
 /// Score a lead against the user profile using the modular hybrid matcher.
+#[cfg(test)]
 pub fn score_lead_against_profile(lead: &Lead, profile: &Profile) -> i64 {
     WeightedExplainableMatcher
         .explain(lead, profile, None, None)
@@ -162,6 +163,7 @@ fn contains_skill(text: &str, skill: &str) -> bool {
     matching::contains_skill_boundary(text, skill)
 }
 
+#[cfg(test)]
 fn posted_recently(date: &str) -> bool {
     matching::posted_recently(date)
 }
@@ -745,6 +747,167 @@ pub async fn connect_linkedin(
 
 // Manual lead helpers
 
+pub fn normalize_opportunity_url(raw: &str) -> Result<String, String> {
+    let mut url = reqwest::Url::parse(raw.trim()).map_err(|_| "enter a valid http or https URL")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("opportunity URL must be an http or https address without embedded credentials".into());
+    }
+    url.set_fragment(None);
+    let query: Vec<(String, String)> = url
+        .query_pairs()
+        .filter_map(|(key, value)| {
+            let key_lower = key.to_ascii_lowercase();
+            let tracking = key_lower.starts_with("utm_")
+                || matches!(
+                    key_lower.as_str(),
+                    "fbclid" | "gclid" | "dclid" | "msclkid" | "igshid" | "mc_cid" | "mc_eid"
+                );
+            (!tracking).then(|| (key.into_owned(), value.into_owned()))
+        })
+        .collect();
+    if url.query().is_some() {
+        url.set_query(None);
+        if !query.is_empty() {
+            let mut query_builder = url.query_pairs_mut();
+            for (key, value) in query {
+                query_builder.append_pair(&key, &value);
+            }
+        }
+    }
+    Ok(url.to_string())
+}
+
+pub fn normalize_new_lead(lead: &mut NewLead) -> Result<(), String> {
+    lead.source = lead.source.trim().to_ascii_lowercase();
+    if lead.source.is_empty() || lead.source.len() > 50 {
+        return Err("source must contain between 1 and 50 characters".into());
+    }
+    lead.title = lead.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if lead.title.is_empty() || lead.title.len() > 300 {
+        return Err("title must contain between 1 and 300 characters".into());
+    }
+    lead.description = lead.description.trim().to_string();
+    if lead.description.len() > 100_000 {
+        return Err("description must not exceed 100000 bytes".into());
+    }
+    if lead.source == "manual" && lead.url.starts_with("manual://") {
+        lead.url = lead.url.trim().to_string();
+    } else {
+        lead.url = normalize_opportunity_url(&lead.url)?;
+    }
+    lead.location = lead.location.take().and_then(|value| {
+        let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!value.is_empty()).then_some(value)
+    });
+    lead.client_name = lead.client_name.take().and_then(|value| {
+        let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!value.is_empty()).then_some(value)
+    });
+    lead.budget = lead.budget.take().and_then(|value| {
+        let value = value.trim().to_string();
+        (!value.is_empty()).then_some(value)
+    });
+    lead.technologies = lead.technologies.take().and_then(|value| {
+        let mut seen = std::collections::HashSet::new();
+        let skills: Vec<String> = value
+            .split(',')
+            .map(str::trim)
+            .filter(|skill| !skill.is_empty())
+            .filter(|skill| seen.insert(skill.to_ascii_lowercase()))
+            .map(str::to_string)
+            .collect();
+        (!skills.is_empty()).then(|| skills.join(", "))
+    });
+    lead.posted_date = lead.posted_date.take().and_then(|value| {
+        let value = value.trim().to_string();
+        (!value.is_empty()).then_some(value)
+    });
+    Ok(())
+}
+
+pub fn opportunity_availability_status(
+    expiry_date: Option<&str>,
+    last_checked_at: Option<&str>,
+    verification_status: &str,
+    now: chrono::NaiveDateTime,
+) -> &'static str {
+    use chrono::{NaiveDate, NaiveDateTime};
+
+    if verification_status == "expired" {
+        return "expired";
+    }
+    if let Some(expiry) = expiry_date.filter(|value| !value.trim().is_empty()) {
+        let expiry_day = NaiveDate::parse_from_str(expiry, "%Y-%m-%d")
+            .or_else(|_| {
+                chrono::DateTime::parse_from_rfc3339(expiry)
+                    .map(|date| date.date_naive())
+            });
+        match expiry_day {
+            Ok(day) if day <= now.date() => return "expired",
+            Ok(_) => {}
+            Err(_) => return "needs_review",
+        }
+    }
+    if verification_status == "needs_review" {
+        return "needs_review";
+    }
+    if let Some(checked) = last_checked_at.filter(|value| !value.trim().is_empty()) {
+        let checked_at = chrono::DateTime::parse_from_rfc3339(checked)
+            .map(|date| date.naive_utc())
+            .or_else(|_| NaiveDateTime::parse_from_str(checked, "%Y-%m-%d %H:%M:%S%.f"));
+        match checked_at {
+            Ok(checked_at)
+                if now.signed_duration_since(checked_at).num_days() >= 14 =>
+            {
+                return "stale";
+            }
+            Ok(_) => {}
+            Err(_) => return "needs_review",
+        }
+    }
+    match verification_status {
+        "active" | "source_verified" => "active",
+        _ => "unverified",
+    }
+}
+
+pub fn rescore_leads(
+    db: &Db,
+    profile: &Profile,
+    threshold: i64,
+) -> Result<usize, rusqlite::Error> {
+    let leads = db.list_leads(None, None, None, 10_000)?;
+    let documents: Vec<String> = leads.iter().map(matching::lead_semantic_text).collect();
+    let idf = matching::build_idf(&documents);
+    let updates: Vec<(i64, i64, bool)> = leads
+        .iter()
+        .map(|lead| {
+            let metadata = db.get_opportunity_metadata_record(lead.id);
+            let score = score_lead_with_context(lead, profile, metadata.as_ref(), Some(&idf));
+            let expired = metadata.as_ref().is_some_and(|metadata| {
+                opportunity_availability_status(
+                    metadata.expiry_date.as_deref(),
+                    metadata.last_checked_at.as_deref(),
+                    &metadata.verification_status,
+                    chrono::Utc::now().naive_utc(),
+                ) == "expired"
+            });
+            (lead.id, score, score >= threshold && !expired)
+        })
+        .collect();
+    let updated = leads
+        .iter()
+        .zip(&updates)
+        .filter(|(lead, (_, score, _))| lead.score != *score)
+        .count();
+    db.update_lead_scores_and_queue(&updates)?;
+    Ok(updated)
+}
+
 /// Build a lead from a hand-pasted job/gig URL. Because job sites block scraping
 /// of logged-out pages, we cannot fetch reliable details, so we store the URL
 /// with a friendly placeholder and mark it for review. The user can enrich it
@@ -770,18 +933,21 @@ pub fn lead_from_url(url: &str) -> NewLead {
 }
 
 fn guess_source(url: &str) -> String {
-    let u = url.to_lowercase();
-    if u.contains("upwork") {
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default();
+    if host == "upwork.com" || host.ends_with(".upwork.com") {
         "upwork".into()
-    } else if u.contains("fiverr") {
+    } else if host == "fiverr.com" || host.ends_with(".fiverr.com") {
         "fiverr".into()
-    } else if u.contains("freelancer") {
+    } else if host == "freelancer.com" || host.ends_with(".freelancer.com") {
         "freelancer".into()
-    } else if u.contains("indeed") {
+    } else if host == "indeed.com" || host.ends_with(".indeed.com") {
         "indeed".into()
-    } else if u.contains("linkedin") {
+    } else if host == "linkedin.com" || host.ends_with(".linkedin.com") {
         "linkedin".into()
-    } else if u.contains("facebook") || u.contains("fb.com") || u.contains("facebook.com") {
+    } else if host == "facebook.com" || host.ends_with(".facebook.com") || host == "fb.com" {
         "facebook".into()
     } else {
         "manual".into()
@@ -1290,9 +1456,100 @@ mod tests {
         assert_eq!(guess_source("https://www.upwork.com/jobs/~x"), "upwork");
         assert_eq!(guess_source("https://www.facebook.com/groups/123"), "facebook");
         assert_eq!(guess_source("https://www.indeed.com/viewjob?jk=9"), "indeed");
+        assert_eq!(
+            guess_source("https://upwork.example.invalid/jobs/123"),
+            "manual"
+        );
         let l = lead_from_url("https://www.linkedin.com/jobs/view/123");
         assert_eq!(l.source, "linkedin");
         assert!(l.url.contains("linkedin"));
+    }
+
+    #[test]
+    fn normalizes_opportunity_urls_and_rejects_non_web_schemes_or_credentials() {
+        assert_eq!(
+            normalize_opportunity_url(" HTTPS://Example.COM/jobs/1#details ").unwrap(),
+            "https://example.com/jobs/1"
+        );
+        assert_eq!(
+            normalize_opportunity_url(
+                "https://example.com/jobs/1?utm_source=newsletter&job=42&fbclid=tracking"
+            )
+            .unwrap(),
+            "https://example.com/jobs/1?job=42"
+        );
+        assert!(normalize_opportunity_url("javascript:alert(1)").is_err());
+        assert!(normalize_opportunity_url("https://user:pass@example.com/job").is_err());
+    }
+
+    #[test]
+    fn normalizes_imported_listing_fields_and_deduplicates_skills() {
+        let mut opportunity = NewLead {
+            source: " Manual ".into(),
+            title: "  Frontend   Engineer ".into(),
+            description: "  Build UI  ".into(),
+            url: "https://Example.com/job#role".into(),
+            budget: None,
+            budget_min: None,
+            budget_max: None,
+            currency: None,
+            location: Some("  Remote   Nepal ".into()),
+            technologies: Some("React, rust, React, TypeScript ".into()),
+            client_name: Some(" Acme   Inc ".into()),
+            posted_date: None,
+        };
+        normalize_new_lead(&mut opportunity).unwrap();
+        assert_eq!(opportunity.title, "Frontend Engineer");
+        assert_eq!(opportunity.url, "https://example.com/job");
+        assert_eq!(opportunity.location.as_deref(), Some("Remote Nepal"));
+        assert_eq!(
+            opportunity.technologies.as_deref(),
+            Some("React, rust, TypeScript")
+        );
+        assert_eq!(opportunity.client_name.as_deref(), Some("Acme Inc"));
+    }
+
+    #[test]
+    fn freshness_status_distinguishes_active_stale_expired_and_unverified() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        assert_eq!(
+            opportunity_availability_status(None, None, "unverified", now),
+            "unverified"
+        );
+        assert_eq!(
+            opportunity_availability_status(
+                None,
+                Some("2026-03-09 12:00:00"),
+                "active",
+                now
+            ),
+            "active"
+        );
+        assert_eq!(
+            opportunity_availability_status(
+                None,
+                Some("2026-02-20 12:00:00"),
+                "active",
+                now
+            ),
+            "stale"
+        );
+        assert_eq!(
+            opportunity_availability_status(
+                Some("2026-03-09"),
+                Some("2026-03-09 12:00:00"),
+                "active",
+                now
+            ),
+            "expired"
+        );
+        assert_eq!(
+            opportunity_availability_status(Some("not-a-date"), None, "active", now),
+            "needs_review"
+        );
     }
 
     #[test]

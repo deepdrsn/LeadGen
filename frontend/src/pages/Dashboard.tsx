@@ -7,6 +7,7 @@ import Button from "../components/Button";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
 import { useSession } from "../session";
+import { useNavigate } from "react-router-dom";
 
 function timeOfDayGreeting() {
   const h = new Date().getHours();
@@ -17,8 +18,10 @@ function timeOfDayGreeting() {
 
 export default function Dashboard() {
   const { username } = useSession();
+  const navigate = useNavigate();
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const { notify } = useToast();
 
   const load = useCallback(async () => {
@@ -26,8 +29,11 @@ export default function Dashboard() {
     try {
       const s = await api.stats();
       setStats(s);
+      setLoadError(null);
     } catch (e) {
-      notify(e instanceof Error ? e.message : "Failed to load stats", "error");
+      const message = e instanceof Error ? e.message : "Failed to load stats";
+      setLoadError(message);
+      notify(message, "error");
     } finally {
       setLoading(false);
     }
@@ -37,13 +43,22 @@ export default function Dashboard() {
     void load();
   }, [load]);
 
-  if (loading || !stats) {
+  if (loading) {
     return (
       <div className="grid min-h-[50vh] place-items-center">
         <div className="flex flex-col items-center gap-3 text-slate-500">
           <Spinner className="h-7 w-7" />
           <p>Loading dashboard…</p>
         </div>
+      </div>
+    );
+  }
+
+  if (!stats) {
+    return (
+      <div className="space-y-4 py-10 text-center">
+        <p className="text-sm text-rose-600">{loadError ?? "Dashboard data is unavailable."}</p>
+        <Button variant="secondary" onClick={() => void load()}>Retry</Button>
       </div>
     );
   }
@@ -129,7 +144,7 @@ export default function Dashboard() {
               <Button
                 variant="green"
                 size="sm"
-                onClick={() => navigator.clipboard.writeText("View applications")}
+                onClick={() => navigate("/applications")}
               >
                 View all
               </Button>

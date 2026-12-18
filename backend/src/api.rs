@@ -38,9 +38,11 @@ pub fn router(db: Db) -> Router {
         .route("/leads/import", post(import_lead_url))
         .route("/leads/rescore", post(rescore_leads))
         .route("/leads/queue", get(lead_queue))
-        .route("/leads/:id", get(get_lead).delete(remove_lead))
+        .route("/leads/freshness", get(list_opportunity_freshness))
+        .route("/leads/:id", get(get_lead).put(update_lead).delete(remove_lead))
         .route("/leads/:id/status", patch(update_status))
         .route("/leads/:id/notes", patch(update_notes))
+        .route("/leads/:id/freshness", put(update_opportunity_freshness))
         .route("/leads/:id/outreach", get(lead_outreach))
         .route("/leads/:id/apply", get(lead_apply_kit))
         .route("/leads/:id/match", get(lead_match))
@@ -50,11 +52,13 @@ pub fn router(db: Db) -> Router {
         .route("/leads/:id/metadata", get(get_opportunity_metadata).put(update_opportunity_metadata))
         .route("/leads/duplicates", get(list_opportunity_duplicates))
         .route("/leads/duplicates/detect", post(detect_opportunity_duplicates))
+        .route("/leads/duplicates/:id", put(resolve_opportunity_duplicate))
         .route("/leads/:id/to-client", post(to_client))
         .route("/clients", get(list_clients).post(add_client))
         .route("/clients/:id", get(get_client).put(update_client).delete(remove_client))
         .route("/applications", get(list_applications).post(add_application))
         .route("/applications/due", get(applications_due))
+        .route("/applications/:id/history", get(application_history))
         .route("/applications/:id", get(get_application).patch(update_application).delete(delete_application))
         .route("/profile", get(get_profile).put(put_profile))
         .route(
@@ -527,6 +531,16 @@ pub struct OpportunityMetadataRequest {
     pub original_source_url: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct FreshnessCheckRequest {
+    verification_status: String,
+}
+
+#[derive(Deserialize)]
+struct DuplicateReviewRequest {
+    review_status: String,
+}
+
 async fn list_leads(
     Extension(db): Extension<Db>,
     Query(q): Query<LeadQuery>,
@@ -816,17 +830,112 @@ async fn update_opportunity_metadata(
     if !allowed.contains(&verification) {
         return Err((StatusCode::BAD_REQUEST, "invalid verification_status".into()));
     }
+    let location_scope = request
+        .location_scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|scope| !scope.is_empty())
+        .map(str::to_ascii_lowercase);
+    if location_scope.as_deref().is_some_and(|scope| {
+        !["nepal", "remote", "international"].contains(&scope)
+    }) {
+        return Err((StatusCode::BAD_REQUEST, "invalid location_scope".into()));
+    }
+    let employment_type = request
+        .employment_type
+        .as_deref()
+        .map(normalize_employment_type)
+        .transpose()
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    let expiry_date = request
+        .expiry_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|date| !date.is_empty())
+        .map(str::to_string);
+    if expiry_date.as_deref().is_some_and(|date| {
+        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
+    }) {
+        return Err((StatusCode::BAD_REQUEST, "expiry_date must use YYYY-MM-DD".into()));
+    }
+    let original_source_url = match request
+        .original_source_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    {
+        Some(url) => Some(
+            hunt::normalize_opportunity_url(url)
+                .map_err(|error| (StatusCode::BAD_REQUEST, error))?,
+        ),
+        None => None,
+    };
     db.set_opportunity_metadata(
         id,
-        request.employment_type.as_deref(),
-        request.location_scope.as_deref(),
-        request.expiry_date.as_deref(),
+        employment_type.as_deref(),
+        location_scope.as_deref(),
+        expiry_date.as_deref(),
         verification,
-        request.original_source_url.as_deref(),
+        original_source_url.as_deref(),
     )
     .map_err(rusqlite_err)?;
+    let profile = hunt::Profile::from_db(&db);
+    hunt::rescore_leads(&db, &profile, db.auto_queue_threshold()).map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
         message: "opportunity metadata updated".into(),
+    }))
+}
+
+fn normalize_employment_type(value: &str) -> Result<String, String> {
+    let normalized = value
+        .trim()
+        .to_ascii_lowercase()
+        .replace(' ', "_")
+        .replace('-', "_");
+    let normalized = match normalized.as_str() {
+        "fulltime" => "full_time",
+        "parttime" => "part_time",
+        "intern" => "internship",
+        "contractor" => "contract",
+        "junior" => "entry_level",
+        other => other,
+    };
+    if matches!(
+        normalized,
+        "full_time" | "part_time" | "internship" | "freelance" | "contract" | "temporary" | "entry_level"
+    ) {
+        Ok(normalized.to_string())
+    } else {
+        Err("invalid employment_type".into())
+    }
+}
+
+async fn list_opportunity_freshness(
+    Extension(db): Extension<Db>,
+) -> Result<Json<Vec<crate::models::OpportunityFreshness>>, (StatusCode, String)> {
+    db.list_opportunity_freshness().map(Json).map_err(rusqlite_err)
+}
+
+async fn update_opportunity_freshness(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+    Json(request): Json<FreshnessCheckRequest>,
+) -> Result<Json<ApiMessage>, (StatusCode, String)> {
+    if db.get_lead(id).map_err(rusqlite_err)?.is_none() {
+        return Err((StatusCode::NOT_FOUND, "lead not found".into()));
+    }
+    if !matches!(
+        request.verification_status.as_str(),
+        "active" | "expired" | "needs_review"
+    ) {
+        return Err((StatusCode::BAD_REQUEST, "verification_status must be active, expired, or needs_review".into()));
+    }
+    db.update_freshness_check(id, &request.verification_status)
+        .map_err(rusqlite_err)?;
+    let profile = hunt::Profile::from_db(&db);
+    hunt::rescore_leads(&db, &profile, db.auto_queue_threshold()).map_err(rusqlite_err)?;
+    Ok(Json(ApiMessage {
+        message: "opportunity freshness check recorded".into(),
     }))
 }
 
@@ -844,6 +953,25 @@ async fn list_opportunity_duplicates(
     Extension(db): Extension<Db>,
 ) -> Result<Json<Vec<serde_json::Value>>, (StatusCode, String)> {
     db.list_duplicates().map(Json).map_err(rusqlite_err)
+}
+
+async fn resolve_opportunity_duplicate(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+    Json(request): Json<DuplicateReviewRequest>,
+) -> Result<Json<ApiMessage>, (StatusCode, String)> {
+    if !matches!(request.review_status.as_str(), "confirmed_duplicate" | "dismissed") {
+        return Err((StatusCode::BAD_REQUEST, "review_status must be confirmed_duplicate or dismissed".into()));
+    }
+    if !db
+        .resolve_duplicate(id, &request.review_status)
+        .map_err(rusqlite_err)?
+    {
+        return Err((StatusCode::NOT_FOUND, "duplicate candidate not found".into()));
+    }
+    Ok(Json(ApiMessage {
+        message: "duplicate review saved".into(),
+    }))
 }
 
 /// Generate personalized outreach drafts (proposal / message / email) for a lead
@@ -873,9 +1001,79 @@ async fn add_lead(
     if l.url.trim().is_empty() {
         l.url = format!("manual://{}", rand::random::<u64>());
     }
-    db.insert_lead(&l).map_err(rusqlite_err)?;
+    hunt::normalize_new_lead(&mut l).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    if !db.insert_lead(&l).map_err(rusqlite_err)? {
+        return Err((StatusCode::CONFLICT, "an opportunity with this URL already exists".into()));
+    }
     Ok(Json(ApiMessage {
         message: "lead added".into(),
+    }))
+}
+
+async fn update_lead(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+    Json(mut update): Json<UpdateLead>,
+) -> Result<Json<ApiMessage>, (StatusCode, String)> {
+    let existing = db
+        .get_lead(id)
+        .map_err(rusqlite_err)?
+        .ok_or((StatusCode::NOT_FOUND, "lead not found".into()))?;
+    update.title = update.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if update.title.is_empty() || update.title.len() > 300 {
+        return Err((StatusCode::BAD_REQUEST, "title must contain between 1 and 300 characters".into()));
+    }
+    update.description = update.description.trim().to_string();
+    if update.description.len() > 100_000 {
+        return Err((StatusCode::BAD_REQUEST, "description must not exceed 100000 bytes".into()));
+    }
+    update.url = if existing.source == "manual" && update.url.trim().starts_with("manual://") {
+        update.url.trim().to_string()
+    } else {
+        hunt::normalize_opportunity_url(&update.url)
+            .map_err(|error| (StatusCode::BAD_REQUEST, error))?
+    };
+    if db
+        .lead_id_by_url(&update.url)
+        .map_err(rusqlite_err)?
+        .is_some_and(|existing_id| existing_id != id)
+    {
+        return Err((StatusCode::CONFLICT, "an opportunity with this URL already exists".into()));
+    }
+    update.location = update.location.take().and_then(|value| {
+        let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!value.is_empty()).then_some(value)
+    });
+    update.client_name = update.client_name.take().and_then(|value| {
+        let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!value.is_empty()).then_some(value)
+    });
+    update.budget = update.budget.take().and_then(|value| {
+        let value = value.trim().to_string();
+        (!value.is_empty()).then_some(value)
+    });
+    update.technologies = update.technologies.take().and_then(|value| {
+        let mut seen = std::collections::HashSet::new();
+        let values: Vec<String> = value
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .filter(|value| seen.insert(value.to_ascii_lowercase()))
+            .map(str::to_string)
+            .collect();
+        (!values.is_empty()).then(|| values.join(", "))
+    });
+    update.posted_date = update.posted_date.take().and_then(|value| {
+        let value = value.trim().to_string();
+        (!value.is_empty()).then_some(value)
+    });
+    if !db.update_lead(id, &update).map_err(rusqlite_err)? {
+        return Err((StatusCode::NOT_FOUND, "lead not found".into()));
+    }
+    let profile = hunt::Profile::from_db(&db);
+    hunt::rescore_leads(&db, &profile, db.auto_queue_threshold()).map_err(rusqlite_err)?;
+    Ok(Json(ApiMessage {
+        message: "lead updated".into(),
     }))
 }
 
@@ -894,8 +1092,13 @@ async fn import_lead_url(
     if req.url.trim().is_empty() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "url required".into()));
     }
-    let lead = hunt::lead_from_url(&req.url);
-    db.insert_lead(&lead).map_err(rusqlite_err)?;
+    let url = hunt::normalize_opportunity_url(&req.url)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    let mut lead = hunt::lead_from_url(&url);
+    hunt::normalize_new_lead(&mut lead).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    if !db.insert_lead(&lead).map_err(rusqlite_err)? {
+        return Err((StatusCode::CONFLICT, "an opportunity with this URL already exists".into()));
+    }
     Ok(Json(ApiMessage {
         message: "lead imported from URL — add details and run scoring".into(),
     }))
@@ -904,24 +1107,8 @@ async fn import_lead_url(
 /// Recompute every lead's fit score from the current lead/profile data.
 async fn rescore_leads(Extension(db): Extension<Db>) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     let profile = hunt::Profile::from_db(&db);
-    let leads = db.list_leads(None, None, None, 10000).map_err(rusqlite_err)?;
     let threshold = db.auto_queue_threshold();
-    let docs: Vec<String> = leads
-        .iter()
-        .map(crate::matching::lead_semantic_text)
-        .collect();
-    let idf = crate::matching::build_idf(&docs);
-    let mut updated = 0i64;
-    for lead in &leads {
-        let meta = db.get_opportunity_metadata_record(lead.id);
-        let s = hunt::score_lead_with_context(lead, &profile, meta.as_ref(), Some(&idf));
-        if s != lead.score {
-            db.update_lead_score(lead.id, s).map_err(rusqlite_err)?;
-            updated += 1;
-        }
-        db.set_lead_queued(lead.id, s >= threshold)
-            .map_err(rusqlite_err)?;
-    }
+    let updated = hunt::rescore_leads(&db, &profile, threshold).map_err(rusqlite_err)?;
     Ok(Json(serde_json::json!({ "message": "leads rescored", "updated": updated })))
 }
 
@@ -1039,6 +1226,16 @@ async fn list_applications(Extension(db): Extension<Db>) -> Result<Json<Vec<Appl
     db.list_applications().map(Json).map_err(rusqlite_err)
 }
 
+async fn application_history(
+    Extension(db): Extension<Db>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<crate::models::ApplicationHistoryEvent>>, (StatusCode, String)> {
+    if db.get_application(id).map_err(rusqlite_err)?.is_none() {
+        return Err((StatusCode::NOT_FOUND, "application not found".into()));
+    }
+    db.list_application_history(id).map(Json).map_err(rusqlite_err)
+}
+
 async fn get_application(
     Extension(db): Extension<Db>,
     Path(id): Path<i64>,
@@ -1056,10 +1253,20 @@ async fn add_application(
     if db.get_lead(a.lead_id).map_err(rusqlite_err)?.is_none() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "unknown lead".into()));
     }
+    if a.status.as_deref().is_some_and(|status| !valid_application_status(status)) {
+        return Err((StatusCode::BAD_REQUEST, "invalid application status".into()));
+    }
     db.add_application(&a).map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
         message: "application tracked".into(),
     }))
+}
+
+fn valid_application_status(status: &str) -> bool {
+    matches!(
+        status,
+        "saved" | "applied" | "replied" | "interviewed" | "offered" | "hired" | "rejected" | "closed"
+    )
 }
 
 async fn update_application(
@@ -1069,6 +1276,9 @@ async fn update_application(
 ) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
     if db.get_application(id).map_err(rusqlite_err)?.is_none() {
         return Err((axum::http::StatusCode::NOT_FOUND, "application not found".into()));
+    }
+    if u.status.as_deref().is_some_and(|status| !valid_application_status(status)) {
+        return Err((StatusCode::BAD_REQUEST, "invalid application status".into()));
     }
     db.update_application(id, &u).map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
@@ -1097,10 +1307,9 @@ async fn put_profile(
     Json(p): Json<hunt::Profile>,
 ) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
     p.save(&db).map_err(rusqlite_err)?;
-    // Keep the scrape location setting in sync with the profile location.
-    if let Some(loc) = &p.location {
-        db.set_setting("location", loc).map_err(rusqlite_err)?;
-    }
+    db.set_setting("location", p.location.as_deref().unwrap_or(""))
+        .map_err(rusqlite_err)?;
+    hunt::rescore_leads(&db, &p, db.auto_queue_threshold()).map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
         message: "profile saved".into(),
     }))
@@ -1336,6 +1545,7 @@ async fn apply_resume_to_profile(
         }
     }
     profile.save(&db).map_err(rusqlite_err)?;
+    hunt::rescore_leads(&db, &profile, db.auto_queue_threshold()).map_err(rusqlite_err)?;
     Ok(Json(profile))
 }
 
@@ -1449,9 +1659,16 @@ async fn put_keywords(
 }
 
 async fn get_sources(Extension(db): Extension<Db>) -> Json<KeywordSetting> {
-    let raw = db.get_setting("sources").unwrap_or_else(|| "upwork.freelancer.fiverr".into());
+    let raw = db
+        .get_setting("sources")
+        .unwrap_or_else(|| "indeed,remotive,weworkremotely,remoteok".into());
     Json(KeywordSetting {
-        keywords: raw.split(',').map(|s| s.trim().to_string()).collect(),
+        keywords: raw
+            .split(',')
+            .map(str::trim)
+            .filter(|source| scraper::is_automated_source_allowed(source))
+            .map(str::to_string)
+            .collect(),
     })
 }
 
@@ -1462,9 +1679,15 @@ async fn put_sources(
     let cleaned: Vec<String> = k
         .keywords
         .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .map(|source| source.trim().to_ascii_lowercase())
+        .filter(|source| !source.is_empty())
         .collect();
+    if cleaned.iter().any(|source| !scraper::is_automated_source_allowed(source)) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "automatic discovery supports only Indeed RSS, Remotive, We Work Remotely RSS, and RemoteOK; import other listings manually".into(),
+        ));
+    }
     db.set_setting("sources", &cleaned.join(","))
         .map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
@@ -1765,6 +1988,252 @@ mod tests {
         assert_eq!(second.0["updated"], 0);
         assert_eq!(db.get_lead(lead_id).unwrap().unwrap().score, 75);
         assert_eq!(db.list_queued_leads().unwrap()[0].id, lead_id);
+
+        let changed_profile = hunt::Profile {
+            skills: vec![],
+            ..profile
+        };
+        let _updated = put_profile(Extension(db.clone()), Json(changed_profile))
+            .await
+            .unwrap();
+        assert!(db.get_lead(lead_id).unwrap().unwrap().score < 75);
+        assert!(db.list_queued_leads().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn manual_import_validates_urls_and_reports_duplicates() {
+        let db = Db::new(":memory:").unwrap();
+        let invalid = import_lead_url(
+            Extension(db.clone()),
+            Json(ImportRequest {
+                url: "javascript:alert(1)".into(),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+
+        let request = || {
+            Json(ImportRequest {
+                url: " HTTPS://Example.com/jobs/1#details ".into(),
+            })
+        };
+        assert!(import_lead_url(Extension(db.clone()), request()).await.is_ok());
+        let duplicate = import_lead_url(Extension(db), request()).await.unwrap_err();
+        assert_eq!(duplicate.0, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn automatic_source_settings_reject_manual_only_sources() {
+        let db = Db::new(":memory:").unwrap();
+        let error = put_sources(
+            Extension(db),
+            Json(KeywordSetting {
+                keywords: vec!["indeed".into(), "fiverr".into()],
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn lead_edit_validates_urls_and_prevents_duplicate_urls() {
+        let db = Db::new(":memory:").unwrap();
+        let lead = NewLead {
+            source: "manual".into(),
+            title: "React developer".into(),
+            description: "Build React applications".into(),
+            url: "https://example.com/react-job".into(),
+            budget: None,
+            budget_min: None,
+            budget_max: None,
+            currency: None,
+            location: None,
+            technologies: Some("React".into()),
+            client_name: None,
+            posted_date: None,
+        };
+        db.insert_lead(&lead).unwrap();
+        let lead_id = db.lead_id_by_url(&lead.url).unwrap().unwrap();
+        let mut other = lead.clone();
+        other.url = "https://example.com/other-job".into();
+        db.insert_lead(&other).unwrap();
+
+        let update = UpdateLead {
+            title: "  Updated   React Engineer ".into(),
+            description: "  Build and maintain interfaces ".into(),
+            url: "https://example.com/other-job".into(),
+            budget: None,
+            location: None,
+            technologies: None,
+            client_name: None,
+            posted_date: None,
+        };
+        let duplicate = update_lead(
+            Extension(db.clone()),
+            Path(lead_id),
+            Json(update.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(duplicate.0, StatusCode::CONFLICT);
+
+        let invalid = UpdateLead {
+            url: "javascript:alert(1)".into(),
+            ..update.clone()
+        };
+        let invalid = update_lead(Extension(db.clone()), Path(lead_id), Json(invalid))
+            .await
+            .unwrap_err();
+        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+
+        let valid = UpdateLead {
+            url: "https://example.com/updated-job#details".into(),
+            ..update
+        };
+        let _ = update_lead(Extension(db.clone()), Path(lead_id), Json(valid))
+            .await
+            .unwrap();
+        let stored = db.get_lead(lead_id).unwrap().unwrap();
+        assert_eq!(stored.title, "Updated React Engineer");
+        assert_eq!(stored.url, "https://example.com/updated-job");
+    }
+
+    #[tokio::test]
+    async fn metadata_normalizes_employment_and_freshness_controls_the_queue() {
+        let db = Db::new(":memory:").unwrap();
+        let profile = hunt::Profile {
+            skills: vec!["React".into()],
+            ..hunt::Profile::from_db(&db)
+        };
+        profile.save(&db).unwrap();
+        db.set_setting("auto_queue_threshold", "75").unwrap();
+        let lead = NewLead {
+            source: "manual".into(),
+            title: "React developer".into(),
+            description: "Build React applications".into(),
+            url: "https://example.com/react-job".into(),
+            budget: None,
+            budget_min: None,
+            budget_max: None,
+            currency: None,
+            location: Some("Remote".into()),
+            technologies: Some("React".into()),
+            client_name: None,
+            posted_date: None,
+        };
+        db.insert_lead(&lead).unwrap();
+        let lead_id = db.lead_id_by_url(&lead.url).unwrap().unwrap();
+        hunt::rescore_leads(&db, &profile, 75).unwrap();
+        assert_eq!(db.list_queued_leads().unwrap().len(), 1);
+
+        let _ = update_opportunity_metadata(
+            Extension(db.clone()),
+            Path(lead_id),
+            Json(OpportunityMetadataRequest {
+                employment_type: Some("Full Time".into()),
+                location_scope: Some("REMOTE".into()),
+                expiry_date: None,
+                verification_status: Some("active".into()),
+                original_source_url: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let metadata = db.get_opportunity_metadata_record(lead_id).unwrap();
+        assert_eq!(metadata.employment_type.as_deref(), Some("full_time"));
+        assert_eq!(metadata.location_scope.as_deref(), Some("remote"));
+
+        let _ = update_opportunity_freshness(
+            Extension(db.clone()),
+            Path(lead_id),
+            Json(FreshnessCheckRequest {
+                verification_status: "expired".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(db.list_queued_leads().unwrap().is_empty());
+
+        let invalid = update_opportunity_metadata(
+            Extension(db),
+            Path(lead_id),
+            Json(OpportunityMetadataRequest {
+                employment_type: Some("made up".into()),
+                location_scope: None,
+                expiry_date: None,
+                verification_status: None,
+                original_source_url: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn application_status_and_history_endpoints_are_validated() {
+        let db = Db::new(":memory:").unwrap();
+        let lead = NewLead {
+            source: "manual".into(),
+            title: "React developer".into(),
+            description: "Build React applications".into(),
+            url: "https://example.com/react-job".into(),
+            budget: None,
+            budget_min: None,
+            budget_max: None,
+            currency: None,
+            location: None,
+            technologies: Some("React".into()),
+            client_name: None,
+            posted_date: None,
+        };
+        db.insert_lead(&lead).unwrap();
+        let lead_id = db.lead_id_by_url(&lead.url).unwrap().unwrap();
+        let app_id = db
+            .add_application(&NewApplication {
+                lead_id,
+                client_id: None,
+                company: None,
+                contact: None,
+                notes: None,
+                status: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            })
+            .unwrap();
+        let invalid = update_application(
+            Extension(db.clone()),
+            Path(app_id),
+            Json(ApplicationUpdate {
+                status: Some("made_up".into()),
+                applied_at: None,
+                replied_at: None,
+                interviewed_at: None,
+                offered_at: None,
+                hired_at: None,
+                company: None,
+                contact: None,
+                next_scheduled: None,
+                notes: None,
+                follow_up: false,
+                interview_date: None,
+                outcome: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+        let history = application_history(Extension(db), Path(app_id))
+            .await
+            .unwrap();
+        assert_eq!(history.0.len(), 1);
+        assert_eq!(history.0[0].event_type, "created");
     }
 
     #[tokio::test]
@@ -2038,6 +2507,18 @@ mod tests {
         let alice_applications: Vec<Application> =
             serde_json::from_slice(&alice_applications).unwrap();
         assert_eq!(alice_applications.len(), 1);
+        let alice_history = app
+            .clone()
+            .oneshot(http_request(
+                Method::GET,
+                &format!("/applications/{}/history", alice_applications[0].id),
+                Some(&alice_token),
+                None,
+                Body::empty(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(alice_history.status(), StatusCode::OK);
 
         let bob_leads = app
             .clone()
@@ -2055,6 +2536,7 @@ mod tests {
         assert!(bob_leads.is_empty());
 
         let bob_applications = app
+            .clone()
             .oneshot(http_request(
                 Method::GET,
                 "/applications",
@@ -2071,6 +2553,17 @@ mod tests {
         let bob_applications: Vec<Application> =
             serde_json::from_slice(&bob_applications).unwrap();
         assert!(bob_applications.is_empty());
+        let other_user_history = app
+            .oneshot(http_request(
+                Method::GET,
+                &format!("/applications/{}/history", alice_applications[0].id),
+                Some(&bob_token),
+                None,
+                Body::empty(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(other_user_history.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -2428,6 +2921,13 @@ mod tests {
     #[tokio::test]
     async fn resume_application_requires_confirmed_review() {
         let db = Db::new(":memory:").unwrap();
+        let mut lead = hunt::lead_from_url("https://example.com/rust-job");
+        lead.title = "Rust developer".into();
+        lead.description = "Build Rust services".into();
+        lead.technologies = Some("Rust".into());
+        db.insert_lead(&lead).unwrap();
+        let lead_id = db.lead_id_by_url(&lead.url).unwrap().unwrap();
+
         let extracted = serde_json::json!({
             "skills": ["Rust"],
             "review_required": true
@@ -2455,6 +2955,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(applied.0.skills, vec!["Rust"]);
+        assert!(db.get_lead(lead_id).unwrap().unwrap().score > 0);
     }
 
     #[tokio::test]

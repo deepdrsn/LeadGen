@@ -361,7 +361,7 @@ impl Db {
 
             INSERT OR IGNORE INTO settings (key, value)
             VALUES ('keywords', 'web development, react, rust, python'),
-                   ('sources', 'upwork,freelancer,fiverr,indeed,remotive,weworkremotely,remoteok'),
+                   ('sources', 'indeed,remotive,weworkremotely,remoteok'),
                    ('max_leads_per_run', '100');
             "#,
         )?;
@@ -456,6 +456,25 @@ impl Db {
                 conn.execute(&format!("ALTER TABLE applications ADD COLUMN {col} {ddl}"), [])?;
             }
         }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS application_events (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+                 event_type TEXT NOT NULL,
+                 status TEXT NOT NULL,
+                 occurred_at TEXT NOT NULL,
+                 note TEXT
+             );
+             CREATE INDEX IF NOT EXISTS idx_application_events_app_time
+                 ON application_events(application_id, occurred_at, id);
+             INSERT INTO application_events (application_id, event_type, status, occurred_at, note)
+             SELECT a.id, 'created', a.status, COALESCE(a.applied_at, a.created_at, datetime('now')), a.notes
+             FROM applications a
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM application_events e
+                 WHERE e.application_id = a.id AND e.event_type = 'created'
+             );",
+        )?;
         Ok(())
     }
 
@@ -845,20 +864,12 @@ impl Db {
     // ---------- Leads ----------
 
     pub fn insert_lead(&self, l: &NewLead) -> Result<bool, rusqlite::Error> {
-        let conn = self.conn();
-        let exists: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM leads WHERE url = ?1)",
-                params![l.url],
-                |r| r.get(0),
-            )
-            .unwrap_or(false);
-        if exists {
-            return Ok(false);
-        }
-        conn.execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let changed = tx.execute(
             "INSERT INTO leads (source, title, description, url, budget, budget_min, budget_max, currency, location, technologies, client_name, posted_date, score)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+             ON CONFLICT(url) DO NOTHING",
             params![
                 l.source,
                 l.title,
@@ -875,6 +886,18 @@ impl Db {
                 0,
             ],
         )?;
+        if changed == 0 {
+            tx.commit()?;
+            return Ok(false);
+        }
+        if l.url.starts_with("http://") || l.url.starts_with("https://") {
+            tx.execute(
+                "INSERT INTO opportunity_metadata (lead_id, original_source_url)
+                 VALUES (?1, ?2)",
+                params![tx.last_insert_rowid(), l.url],
+            )?;
+        }
+        tx.commit()?;
         Ok(true)
     }
 
@@ -1026,6 +1049,7 @@ impl Db {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn update_lead_score(&self, id: i64, score: i64) -> Result<(), rusqlite::Error> {
         let conn = self.conn();
         conn.execute(
@@ -1033,6 +1057,23 @@ impl Db {
             params![score, id],
         )?;
         Ok(())
+    }
+
+    pub fn update_lead_scores_and_queue(
+        &self,
+        updates: &[(i64, i64, bool)],
+    ) -> Result<usize, rusqlite::Error> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut changed = 0;
+        {
+            let mut stmt = tx.prepare("UPDATE leads SET score = ?1, queued = ?2 WHERE id = ?3")?;
+            for (id, score, queued) in updates {
+                changed += stmt.execute(params![score, *queued as i64, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
     }
 
     pub fn delete_lead(&self, id: i64) -> Result<(), rusqlite::Error> {
@@ -1054,6 +1095,7 @@ impl Db {
     }
 
     /// Mark a lead as part of the high-fit auto-queue (0 = off, 1 = queued).
+    #[cfg(test)]
     pub fn set_lead_queued(&self, id: i64, queued: bool) -> Result<(), rusqlite::Error> {
         let conn = self.conn();
         conn.execute(
@@ -1083,6 +1125,7 @@ impl Db {
     /// sync the `queued` flag. Called after each scrape so the Discover queue
     /// always reflects the latest profile/threshold, even for leads that were
     /// inserted earlier (e.g. when the user lowers the threshold).
+    #[cfg(test)]
     pub fn recompute_queued(&self, profile: &crate::hunt::Profile, threshold: i64) {
         let leads: Vec<Lead> = {
             let conn = self.conn();
@@ -1268,8 +1311,15 @@ impl Db {
     // ---------- Applications ----------
 
     pub fn add_application(&self, a: &NewApplication) -> Result<i64, rusqlite::Error> {
-        let conn = self.conn();
-        let existing: Option<i64> = conn
+        let status = a.status.as_deref().unwrap_or("saved");
+        if !valid_application_status(status) {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "invalid application status".into(),
+            ));
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let existing: Option<i64> = tx
             .query_row(
                 "SELECT id FROM applications WHERE lead_id = ?1",
                 params![a.lead_id],
@@ -1277,10 +1327,10 @@ impl Db {
             )
             .optional()?;
         if let Some(id) = existing {
+            tx.commit()?;
             return Ok(id);
         }
-        let status = a.status.as_deref().unwrap_or("saved");
-        conn.execute(
+        tx.execute(
             "INSERT INTO applications (lead_id, client_id, status, company, contact, notes, resume_id, draft_cover_letter, draft_proposal)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             params![
@@ -1295,16 +1345,23 @@ impl Db {
                 a.draft_proposal
             ],
         )?;
-        let lead_status = if status == "saved" || status == "interested" {
-            "shortlisted"
-        } else {
-            "applied"
-        };
-        conn.execute(
+        let id = tx.last_insert_rowid();
+        tx.execute(
             "UPDATE leads SET status = ?1 WHERE id = ?2",
-            params![lead_status, a.lead_id],
+            params![lead_status_for_application(status), a.lead_id],
         )?;
-        Ok(conn.last_insert_rowid())
+        tx.execute(
+            "INSERT INTO application_events (application_id, event_type, status, occurred_at, note)
+             VALUES (?1, 'created', ?2, ?3, ?4)",
+            params![
+                id,
+                status,
+                chrono::Utc::now().naive_utc().to_string(),
+                a.notes.as_deref()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn list_applications(&self) -> Result<Vec<Application>, rusqlite::Error> {
@@ -1341,6 +1398,30 @@ impl Db {
         .optional()
     }
 
+    pub fn list_application_history(
+        &self,
+        application_id: i64,
+    ) -> Result<Vec<ApplicationHistoryEvent>, rusqlite::Error> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, application_id, event_type, status, occurred_at, note
+             FROM application_events
+             WHERE application_id = ?1
+             ORDER BY occurred_at, id",
+        )?;
+        let rows = stmt.query_map(params![application_id], |row| {
+            Ok(ApplicationHistoryEvent {
+                id: row.get(0)?,
+                application_id: row.get(1)?,
+                event_type: row.get(2)?,
+                status: row.get(3)?,
+                occurred_at: row.get(4)?,
+                note: row.get(5)?,
+            })
+        })?;
+        rows.collect()
+    }
+
     /// Applications in the live pipeline that are due for a follow-up.
     pub fn list_applications_due(&self) -> Result<Vec<Application>, rusqlite::Error> {
         let conn = self.conn();
@@ -1354,7 +1435,7 @@ impl Db {
              WHERE a.status IN ('applied','shortlisted','replied','interview','interviewed','offer','offered')
                AND a.hired_at IS NULL
                AND (
-                    (a.next_scheduled IS NOT NULL AND a.next_scheduled <= datetime('now'))
+                    (a.next_scheduled IS NOT NULL AND datetime(a.next_scheduled) <= datetime('now'))
                  OR (COALESCE(a.last_follow_up, a.applied_at, a.created_at) <= datetime('now','-4 days'))
                )
              ORDER BY COALESCE(a.next_scheduled, a.applied_at, a.created_at) ASC",
@@ -1409,8 +1490,14 @@ impl Db {
         dup_id: i64,
         review_status: &str,
     ) -> Result<bool, rusqlite::Error> {
-        let conn = self.conn();
-        let pair: Option<(i64, i64)> = conn
+        if !matches!(review_status, "confirmed_duplicate" | "dismissed") {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "invalid duplicate review status".into(),
+            ));
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let pair: Option<(i64, i64)> = tx
             .query_row(
                 "SELECT lead_id, duplicate_lead_id FROM opportunity_duplicates WHERE id = ?1",
                 params![dup_id],
@@ -1420,12 +1507,12 @@ impl Db {
         let Some((lead_id, duplicate_lead_id)) = pair else {
             return Ok(false);
         };
-        conn.execute(
+        tx.execute(
             "UPDATE opportunity_duplicates SET review_status = ?1 WHERE id = ?2",
             params![review_status, dup_id],
         )?;
         if review_status == "confirmed_duplicate" {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO opportunity_metadata (lead_id, duplicate_of, review_status)
                  VALUES (?1, ?2, 'duplicate')
                  ON CONFLICT(lead_id) DO UPDATE SET
@@ -1434,12 +1521,13 @@ impl Db {
                 params![duplicate_lead_id, lead_id],
             )?;
         } else if review_status == "dismissed" {
-            conn.execute(
+            tx.execute(
                 "UPDATE opportunity_metadata SET duplicate_of = NULL, review_status = 'active'
                  WHERE lead_id = ?1 AND duplicate_of = ?2",
                 params![duplicate_lead_id, lead_id],
             )?;
         }
+        tx.commit()?;
         Ok(true)
     }
 
@@ -1447,19 +1535,52 @@ impl Db {
         &self,
         lead_id: i64,
         verification_status: &str,
-        review_status: &str,
     ) -> Result<(), rusqlite::Error> {
         let now = chrono::Utc::now().naive_utc().to_string();
         self.conn().execute(
-            "INSERT INTO opportunity_metadata (lead_id, last_checked_at, verification_status, review_status)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO opportunity_metadata (lead_id, last_checked_at, verification_status)
+             VALUES (?1, ?2, ?3)
              ON CONFLICT(lead_id) DO UPDATE SET
                 last_checked_at = excluded.last_checked_at,
-                verification_status = excluded.verification_status,
-                review_status = excluded.review_status",
-            params![lead_id, now, verification_status, review_status],
+                verification_status = excluded.verification_status",
+            params![lead_id, now, verification_status],
         )?;
         Ok(())
+    }
+
+    pub fn list_opportunity_freshness(
+        &self,
+    ) -> Result<Vec<OpportunityFreshness>, rusqlite::Error> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT l.id, l.title, l.source, l.url, m.expiry_date, m.last_checked_at,
+                    COALESCE(m.verification_status, 'unverified')
+             FROM leads l
+             LEFT JOIN opportunity_metadata m ON m.lead_id = l.id
+             ORDER BY l.created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let expiry_date: Option<String> = row.get(4)?;
+            let last_checked_at: Option<String> = row.get(5)?;
+            let verification_status: String = row.get(6)?;
+            let availability_status = crate::hunt::opportunity_availability_status(
+                expiry_date.as_deref(),
+                last_checked_at.as_deref(),
+                &verification_status,
+                chrono::Utc::now().naive_utc(),
+            );
+            Ok(OpportunityFreshness {
+                lead_id: row.get(0)?,
+                title: row.get(1)?,
+                source: row.get(2)?,
+                url: row.get(3)?,
+                expiry_date,
+                last_checked_at,
+                verification_status,
+                availability_status: availability_status.to_string(),
+            })
+        })?;
+        rows.collect()
     }
 
     pub fn get_resume(&self, id: i64) -> Result<Option<Resume>, rusqlite::Error> {
@@ -1654,19 +1775,42 @@ impl Db {
         id: i64,
         u: &ApplicationUpdate,
     ) -> Result<(), rusqlite::Error> {
-        let cur = self.get_application(id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let cur = tx
+            .query_row(
+                "SELECT a.id, a.lead_id, a.client_id, a.status, a.applied_at, a.replied_at,
+                        a.interviewed_at, a.offered_at, a.hired_at, a.company, a.contact,
+                        a.next_scheduled, a.follow_up_count, a.last_follow_up, a.notes, a.created_at,
+                        l.title, l.url, l.source,
+                        a.interview_date, a.outcome, a.resume_id, a.draft_cover_letter, a.draft_proposal
+                 FROM applications a LEFT JOIN leads l ON l.id = a.lead_id WHERE a.id = ?1",
+                params![id],
+                app_from_row,
+            )
+            .optional()?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         let status = u.status.clone().unwrap_or_else(|| cur.status.clone());
+        if !valid_application_status(&status) {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "invalid application status".into(),
+            ));
+        }
 
-        let field = |v: &Option<String>| v.clone();
-        let applied_at = field(&u.applied_at).or(cur.applied_at.clone());
-        let replied_at = field(&u.replied_at).or(cur.replied_at.clone());
-        let interviewed_at = field(&u.interviewed_at).or(cur.interviewed_at.clone());
-        let offered_at = field(&u.offered_at).or(cur.offered_at.clone());
-        let hired_at = field(&u.hired_at).or(cur.hired_at.clone());
-        let company = field(&u.company).or(cur.company.clone());
-        let contact = field(&u.contact).or(cur.contact.clone());
-        let next_scheduled = field(&u.next_scheduled).or(cur.next_scheduled.clone());
-        let notes = field(&u.notes).or(cur.notes.clone());
+        let field = |value: &Option<String>, current: Option<String>| match value {
+            Some(value) if value.trim().is_empty() => None,
+            Some(value) => Some(value.trim().to_string()),
+            None => current,
+        };
+        let applied_at = field(&u.applied_at, cur.applied_at.clone());
+        let replied_at = field(&u.replied_at, cur.replied_at.clone());
+        let interviewed_at = field(&u.interviewed_at, cur.interviewed_at.clone());
+        let offered_at = field(&u.offered_at, cur.offered_at.clone());
+        let hired_at = field(&u.hired_at, cur.hired_at.clone());
+        let company = field(&u.company, cur.company.clone());
+        let contact = field(&u.contact, cur.contact.clone());
+        let next_scheduled = field(&u.next_scheduled, cur.next_scheduled.clone());
+        let notes = field(&u.notes, cur.notes.clone());
 
         // When moving to a pipeline stage, stamp the timestamp automatically.
         let now = chrono::Utc::now().naive_utc().to_string();
@@ -1696,11 +1840,11 @@ impl Db {
             hired_at
         };
 
-        let interview_date = field(&u.interview_date).or(cur.interview_date.clone());
-        let outcome = field(&u.outcome).or(cur.outcome.clone());
+        let interview_date = field(&u.interview_date, cur.interview_date.clone());
+        let outcome = field(&u.outcome, cur.outcome.clone());
         let resume_id = u.resume_id.or(cur.resume_id);
-        let draft_cover_letter = field(&u.draft_cover_letter).or(cur.draft_cover_letter.clone());
-        let draft_proposal = field(&u.draft_proposal).or(cur.draft_proposal.clone());
+        let draft_cover_letter = field(&u.draft_cover_letter, cur.draft_cover_letter.clone());
+        let draft_proposal = field(&u.draft_proposal, cur.draft_proposal.clone());
 
         let follow_up_count = if u.follow_up {
             cur.follow_up_count + 1
@@ -1713,8 +1857,7 @@ impl Db {
             cur.last_follow_up.clone()
         };
 
-        let conn = self.conn();
-        conn.execute(
+        tx.execute(
             "UPDATE applications SET status=?1, applied_at=?2, replied_at=?3, interviewed_at=?4,
                     offered_at=?5, hired_at=?6, company=?7, contact=?8, next_scheduled=?9,
                     notes=?10, follow_up_count=?11, last_follow_up=?12,
@@ -1742,11 +1885,25 @@ impl Db {
                 id
             ],
         )?;
-        // Sync the lead status with the application stage.
-        conn.execute(
+        tx.execute(
             "UPDATE leads SET status = ?1 WHERE id = ?2",
-            params![status, cur.lead_id],
+            params![lead_status_for_application(&status), cur.lead_id],
         )?;
+        if status != cur.status {
+            tx.execute(
+                "INSERT INTO application_events (application_id, event_type, status, occurred_at, note)
+                 VALUES (?1, 'status_changed', ?2, ?3, ?4)",
+                params![id, status, now, notes],
+            )?;
+        }
+        if u.follow_up {
+            tx.execute(
+                "INSERT INTO application_events (application_id, event_type, status, occurred_at, note)
+                 VALUES (?1, 'follow_up', ?2, ?3, ?4)",
+                params![id, status, now, notes],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1883,9 +2040,6 @@ impl Db {
             v.truncate(10);
             v
         };
-        let due_applications = self
-            .list_applications_due()?
-            .len() as i64;
         let status_distribution: Vec<ApplicationStatusCount> = {
             let mut stmt = conn.prepare(
                 "SELECT status, COUNT(*) FROM applications GROUP BY status ORDER BY COUNT(*) DESC",
@@ -1914,6 +2068,8 @@ impl Db {
             })?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
+        drop(conn);
+        let due_applications = self.list_applications_due()?.len() as i64;
         Ok(Stats {
             total_leads: counts.0,
             new_leads: counts.1,
@@ -1974,6 +2130,24 @@ fn client_from_row(row: &rusqlite::Row) -> rusqlite::Result<Client> {
         created_at: row.get(14)?,
         updated_at: row.get(15)?,
     })
+}
+
+fn valid_application_status(status: &str) -> bool {
+    matches!(
+        status,
+        "saved" | "applied" | "replied" | "interviewed" | "offered" | "hired" | "rejected" | "closed"
+    )
+}
+
+fn lead_status_for_application(status: &str) -> &'static str {
+    match status {
+        "saved" => "shortlisted",
+        "applied" => "applied",
+        "replied" | "interviewed" => "responded",
+        "offered" | "hired" => "won",
+        "rejected" | "closed" => "lost",
+        _ => "new",
+    }
 }
 
 fn app_from_row(row: &rusqlite::Row) -> rusqlite::Result<Application> {
@@ -2053,6 +2227,24 @@ mod tests {
         // Same URL -> not inserted again.
         assert!(!db.insert_lead(&sample_lead()).unwrap());
         assert_eq!(db.list_leads(None, None, None, 100).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn stats_releases_database_lock_before_counting_due_applications() {
+        let db = test_db();
+        let db_for_worker = db.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+
+        std::thread::spawn(move || {
+            let result = db_for_worker.stats().map(|stats| stats.total_leads);
+            let _ = sender.send(result);
+        });
+
+        let total_leads = receiver
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("stats must not deadlock while counting due applications")
+            .unwrap();
+        assert_eq!(total_leads, 0);
     }
 
     #[test]
@@ -2237,6 +2429,219 @@ mod tests {
         .unwrap();
         let due_after = db.list_applications_due().unwrap();
         assert!(!due_after.iter().any(|a| a.id == app_id), "hired app should not be due");
+    }
+
+    #[test]
+    fn due_filter_ignores_unparseable_free_text_schedule_values() {
+        let db = test_db();
+        db.insert_lead(&sample_lead()).unwrap();
+        let lead_id = db.lead_id_by_url("https://upwork.com/jobs/~test").unwrap().unwrap();
+        let app_id = db
+            .add_application(&NewApplication {
+                lead_id,
+                client_id: None,
+                company: None,
+                contact: None,
+                notes: None,
+                status: Some("applied".into()),
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            })
+            .unwrap();
+        let now = chrono::Utc::now().naive_utc().to_string();
+        db.update_application(
+            app_id,
+            &ApplicationUpdate {
+                status: None,
+                applied_at: Some(now),
+                replied_at: None,
+                interviewed_at: None,
+                offered_at: None,
+                hired_at: None,
+                company: None,
+                contact: None,
+                next_scheduled: Some("Wed after 10am".into()),
+                notes: None,
+                follow_up: false,
+                interview_date: None,
+                outcome: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            },
+        )
+        .unwrap();
+        assert!(db.list_applications_due().unwrap().is_empty());
+    }
+
+    #[test]
+    fn application_updates_record_history_and_allow_clearing_fields() {
+        let db = test_db();
+        db.insert_lead(&sample_lead()).unwrap();
+        let lead_id = db.lead_id_by_url("https://upwork.com/jobs/~test").unwrap().unwrap();
+        let app_id = db
+            .add_application(&NewApplication {
+                lead_id,
+                client_id: None,
+                company: Some("Acme".into()),
+                contact: None,
+                notes: None,
+                status: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            })
+            .unwrap();
+        db.update_application(
+            app_id,
+            &ApplicationUpdate {
+                status: Some("applied".into()),
+                applied_at: None,
+                replied_at: None,
+                interviewed_at: None,
+                offered_at: None,
+                hired_at: None,
+                company: Some(String::new()),
+                contact: None,
+                next_scheduled: None,
+                notes: Some("Submitted application".into()),
+                follow_up: true,
+                interview_date: None,
+                outcome: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            },
+        )
+        .unwrap();
+
+        let app = db.get_application(app_id).unwrap().unwrap();
+        assert_eq!(app.status, "applied");
+        assert!(app.company.is_none());
+        assert_eq!(app.notes.as_deref(), Some("Submitted application"));
+        let history = db.list_application_history(app_id).unwrap();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].event_type, "created");
+        assert_eq!(history[1].event_type, "status_changed");
+        assert_eq!(history[2].event_type, "follow_up");
+        assert!(db
+            .update_application(
+                app_id,
+                &ApplicationUpdate {
+                    status: Some("unknown".into()),
+                    applied_at: None,
+                    replied_at: None,
+                    interviewed_at: None,
+                    offered_at: None,
+                    hired_at: None,
+                    company: None,
+                    contact: None,
+                    next_scheduled: None,
+                    notes: None,
+                    follow_up: false,
+                    interview_date: None,
+                    outcome: None,
+                    resume_id: None,
+                    draft_cover_letter: None,
+                    draft_proposal: None,
+                }
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn application_history_migration_backfills_existing_rows_once() {
+        let db = test_db();
+        db.insert_lead(&sample_lead()).unwrap();
+        let lead_id = db.lead_id_by_url("https://upwork.com/jobs/~test").unwrap().unwrap();
+        let app_id = db
+            .add_application(&NewApplication {
+                lead_id,
+                client_id: None,
+                company: None,
+                contact: None,
+                notes: None,
+                status: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            })
+            .unwrap();
+        db.conn()
+            .execute(
+                "DELETE FROM application_events WHERE application_id = ?1",
+                params![app_id],
+            )
+            .unwrap();
+        {
+            let conn = db.conn();
+            Db::migrate(&conn).unwrap();
+            Db::migrate(&conn).unwrap();
+        }
+        let history = db.list_application_history(app_id).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].event_type, "created");
+        assert_eq!(history[0].status, "saved");
+    }
+
+    #[test]
+    fn duplicate_resolution_updates_pair_and_metadata_together() {
+        let db = test_db();
+        db.insert_lead(&sample_lead()).unwrap();
+        let mut duplicate = sample_lead();
+        duplicate.url = "https://upwork.com/jobs/~duplicate".into();
+        db.insert_lead(&duplicate).unwrap();
+        assert_eq!(db.detect_duplicates().unwrap(), 1);
+        let pairs = db.list_duplicates().unwrap();
+        let id = pairs[0]["id"].as_i64().unwrap();
+        assert!(db.resolve_duplicate(id, "confirmed_duplicate").unwrap());
+        let metadata = db
+            .get_opportunity_metadata_record(2)
+            .unwrap();
+        assert_eq!(metadata.duplicate_of, Some(1));
+        assert!(db.resolve_duplicate(id, "dismissed").unwrap());
+        let metadata = db
+            .get_opportunity_metadata_record(2)
+            .unwrap();
+        assert_eq!(metadata.duplicate_of, None);
+        assert!(db.resolve_duplicate(id, "invalid").is_err());
+    }
+
+    #[test]
+    fn freshness_updates_refresh_status_without_changing_duplicate_review() {
+        let db = test_db();
+        db.insert_lead(&sample_lead()).unwrap();
+        let lead_id = db.lead_id_by_url("https://upwork.com/jobs/~test").unwrap().unwrap();
+        db.set_opportunity_metadata(
+            lead_id,
+            None,
+            None,
+            None,
+            "active",
+            None,
+        )
+        .unwrap();
+        db.update_freshness_check(lead_id, "active").unwrap();
+        assert_eq!(
+            db.list_opportunity_freshness().unwrap()[0].availability_status,
+            "active"
+        );
+        let old_check = chrono::Utc::now()
+            .checked_sub_signed(chrono::Duration::days(20))
+            .unwrap()
+            .naive_utc()
+            .to_string();
+        db.conn()
+            .execute(
+                "UPDATE opportunity_metadata SET last_checked_at = ?1 WHERE lead_id = ?2",
+                params![old_check, lead_id],
+            )
+            .unwrap();
+        assert_eq!(
+            db.list_opportunity_freshness().unwrap()[0].availability_status,
+            "stale"
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import type {
   ApiMessage,
   Application,
+  ApplicationHistoryEvent,
   ApplicationUpdate,
   ApplyKit,
   AutoUpdateSettings,
@@ -12,9 +13,11 @@ import type {
   NewApplication,
   NewClient,
   NewLead,
+  UpdateLead,
   OutreachDraft,
   Profile,
   OpportunityMetadata,
+  OpportunityFreshness,
   RecommendationEvaluation,
   Resume,
   ScrapeResponse,
@@ -93,6 +96,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
+    listOpportunityFreshness: () =>
+      request<OpportunityFreshness[]>("/leads/freshness"),
+    updateOpportunityFreshness: (id: number, verification_status: string) =>
+      request<ApiMessage>(`/leads/${id}/freshness`, {
+        method: "PUT",
+        body: JSON.stringify({ verification_status }),
+      }),
   logout: () => request<{ message?: string }>("/auth/logout", { method: "POST" }),
   authStatus: () => request<{ authenticated: boolean; username: string | null; role?: string | null }>("/auth/status"),
   refreshSession: () => request<{ message: string; expires_at: number }>("/auth/refresh", { method: "POST" }),
@@ -127,6 +137,8 @@ export const api = {
   },
   addLead: (lead: NewLead) =>
     request<ApiMessage>("/leads", { method: "POST", body: JSON.stringify(lead) }),
+  updateLead: (id: number, lead: UpdateLead) =>
+    request<ApiMessage>(`/leads/${id}`, { method: "PUT", body: JSON.stringify(lead) }),
   deleteLead: (id: number) =>
     request<ApiMessage>(`/leads/${id}`, { method: "DELETE" }),
   updateLeadStatus: (id: number, status: string) =>
@@ -171,6 +183,11 @@ export const api = {
       lead_title: string;
       duplicate_title: string;
     }>>("/leads/duplicates"),
+  resolveDuplicate: (id: number, review_status: "confirmed_duplicate" | "dismissed") =>
+    request<ApiMessage>(`/leads/duplicates/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ review_status }),
+    }),
   leadOutreach: (id: number) => request<OutreachDraft[]>(`/leads/${id}/outreach`),
 
   queuedLeads: () => request<Lead[]>("/leads/queue"),
@@ -220,6 +237,8 @@ export const api = {
     ),
 
   listApplications: () => request<Application[]>("/applications"),
+  applicationHistory: (id: number) =>
+    request<ApplicationHistoryEvent[]>(`/applications/${id}/history`),
   addApplication: (app: NewApplication) =>
     request<ApiMessage>("/applications", { method: "POST", body: JSON.stringify(app) }),
   updateApplication: (id: number, update: ApplicationUpdate) =>

@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, auth } from "../api";
-import { SOURCES, type Profile, type Resume } from "../types";
+import { AUTOMATED_SOURCES, type Profile, type Resume } from "../types";
 import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
 import Modal from "../components/Modal";
 
-const ALL_SOURCES = SOURCES.filter((s) => s !== "manual");
+const ALL_SOURCES = AUTOMATED_SOURCES;
 const EMPLOYMENT_OPTIONS = [
   { id: "full_time", label: "Full-time" },
   { id: "part_time", label: "Part-time" },
@@ -687,7 +687,7 @@ export default function Settings() {
         <div>
           <h2 className="mb-3 font-semibold text-slate-900">Job Sources</h2>
           <p className="text-sm text-slate-500 mb-3">
-            Select which job sources to use when scraping.
+            Select permitted public RSS feeds and APIs. Import other listings by URL.
           </p>
           <div className="grid grid-cols-2 gap-2">
             {ALL_SOURCES.map((source) => (
@@ -731,7 +731,7 @@ export default function Settings() {
         <div className="rounded-xl bg-white border border-slate-200 p-6">
           <h2 className="mb-2 font-semibold text-slate-900">Auto-Discovery &amp; Queue Threshold</h2>
           <p className="text-sm text-slate-500 mb-4">
-            Automatically poll public remote feeds and queue high-fit opportunities matching your profile.
+            Poll enabled public feeds and APIs, rescore opportunities against your profile, and queue high-fit matches.
           </p>
           <div className="grid gap-4 sm:grid-cols-3">
             <label className="flex items-center gap-2 text-sm text-slate-700">

@@ -1,6 +1,6 @@
 # SETUP
 
-This app is built to be safe and legal: no account/password scraping, no ToS-violating scrapers. It connects to job sources through official APIs (LinkedIn OAuth) and public feeds (Indeed RSS), plus manual import.
+This app is built to be safe and legal: no account/password scraping or automated fetching from services that are manual-import only. It discovers opportunities through supported public feeds/APIs and supports manual URL imports.
 
 ## Run the app
 
@@ -38,11 +38,12 @@ If no administrator account is available, set `LEADGEN_ADMIN_USER` to the userna
 
 | Source | Method | Notes |
 |--------|--------|-------|
-| **Indeed** | Public RSS feed | Reliable for full-time/remote jobs. Built from your keywords. |
-| **Upwork** | Manual import | Upwork disabled RSS in 2024 (returned 410) and bot-blocks scrapers. Use **Import URL**. |
-| **Fiverr / Freelancer** | Manual import | Both bot-block scrapers. Use **Import URL**. |
-| **LinkedIn** | Official OAuth app | Legal. Never uses your password. Requires a free LinkedIn developer app (below). |
-| **Facebook** | Manual import | Paste group post links. |
+| **Indeed** | Public RSS feed | Built from your keywords. |
+| **Remotive** | Public API | Remote-work listings. |
+| **We Work Remotely** | Public RSS feed | Remote-work listings. |
+| **RemoteOK** | Public API | Remote-work listings. |
+| **Upwork / Fiverr / Freelancer** | Manual import | Use **Import URL**; the app does not fetch these search pages. |
+| **LinkedIn / Facebook / other sites** | Manual import | Paste a listing URL; the app does not automatically scrape the site. |
 
 The **Import URL** button on the Leads page and `POST /leads/import` let you save any job/gig/link as a lead, then score it and generate outreach against your profile.
 
@@ -56,7 +57,7 @@ The **Import URL** button on the Leads page and `POST /leads/import` let you sav
 5. In the app: **Settings → LinkedIn connection**, paste both, keep the redirect URI, and **Save app settings**.
 6. Click **Continue with LinkedIn** — a popup opens the official authorize screen. After you approve, LinkedIn redirects with a code; paste the callback result if auto-exchange doesn't complete, or confirm via **LinkedIn connection** status.
 
-Your Client Secret is stored in SQLite and never logged. The app only calls official LinkedIn APIs with your token — it does not scrape profiles.
+Your Client Secret is stored in SQLite and never logged. LinkedIn OAuth is a separate profile connection; it is not an automated opportunity-discovery source.
 
 > Keep the Client Secret out of the git repo. Do not commit `.env` or the database with real tokens to GitHub.
 
@@ -67,7 +68,7 @@ Fill **Settings → My profile**:
 - **Location / Remote** and **Availability** affect location-fit.
 - **Name, Email, LinkedIn, GitHub, Portfolio, Bio** are inserted into auto-drafted outreach (proposal / LinkedIn message / email).
 
-After editing your profile, run **Rescore** on the Leads page to re-rank all leads.
+Saving your profile automatically recalculates opportunity scores and refreshes the high-fit queue. **Rescore** on the Leads page remains available for a manual refresh.
 
 ## Application tracking
 
@@ -76,9 +77,9 @@ On any lead, click **Track application** to add it to the Applications page, the
 
 ## Discover & auto-apply
 
-- **Discover → auto-discovery**: toggle it on and the backend scans Indeed on a schedule (default every 30 min), scores new jobs against your profile, and queues anything scoring at/above the threshold. "Scan now" runs an immediate pull. Source = public Indeed RSS only (legal).
+- **Discover → auto-discovery**: toggle it on and the backend polls enabled public feeds/APIs on a schedule (default every 30 min), scores new opportunities against your profile, and queues high-fit active listings. Supported automatic sources are Indeed RSS, Remotive API, We Work Remotely RSS, and RemoteOK API. Upwork, Fiverr, Freelancer, LinkedIn, and other listings are manual-import only; the app does not fetch their search pages.
 - **Apply kit**: each queued lead's **Apply** button builds your proposal, LinkedIn message, and email from your profile, plus the real job link — a review-and-confirm flow you submit yourself.
-- **Follow-up due**: lists applications that have gone quiet so you know whom to chase today.
+- **Follow-up due**: lists applications with an overdue parseable date/time or no follow-up for four days. Use an ISO/SQLite date-time for the scheduled date; arbitrary reminder text is not treated as a due time.
 
 ## Tests
 
@@ -87,3 +88,52 @@ cd backend && cargo test
 cd frontend && npm test
 cd frontend && npm run build
 ```
+
+## Windows normal development (port 8080)
+
+```cmd
+cd /d "C:\path\to\LeadGen\backend"
+set PORT=
+set BIND=0.0.0.0:8080
+set DATABASE_PATH=leadgen.db
+cargo run
+```
+
+In another CMD window:
+
+```cmd
+cd /d "C:\path\to\LeadGen\frontend"
+set VITE_API_URL=
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. The Vite proxy in `frontend/vite.config.ts` targets `http://127.0.0.1:8080`.
+
+Check health:
+
+```cmd
+curl.exe -i http://127.0.0.1:8080/health
+```
+
+## Isolated Windows testing (temporary database and port 8081)
+
+This mode is for disposable verification only. It must not point to the existing local database.
+
+```cmd
+cd /d "C:\path\to\LeadGen\backend"
+set BIND=127.0.0.1:8081
+set DATABASE_PATH=%TEMP%\LeadGen-isolated.db
+cargo run
+```
+
+In another CMD window:
+
+```cmd
+cd /d "C:\path\to\LeadGen\frontend"
+set VITE_API_URL=http://127.0.0.1:8081
+npm run dev -- --port 5174 --strictPort
+```
+
+Open `http://127.0.0.1:5174`. After testing, delete only the isolated temporary database and its `-wal`/`-shm` side files.
+
+The application migration for `application_events` has not been applied to the existing local database. Back up the central and per-user SQLite files and review migration behavior before starting the current backend against the existing database.

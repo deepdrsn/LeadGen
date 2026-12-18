@@ -11,6 +11,7 @@ export const LEAD_STATUSES = [
 export const CLIENT_STATUSES = ["active", "inactive", "blacklisted"] as const;
 
 export const SOURCES = ["upwork", "freelancer", "fiverr", "indeed", "remotive", "weworkremotely", "remoteok", "linkedin", "facebook", "manual"] as const;
+export const AUTOMATED_SOURCES = ["indeed", "remotive", "weworkremotely", "remoteok"] as const;
 
 export const APPLICATION_STATUSES = [
   "saved",
@@ -64,6 +65,17 @@ export interface NewLead {
   budget_min: number | null;
   budget_max: number | null;
   currency: string | null;
+  location: string | null;
+  technologies: string | null;
+  client_name: string | null;
+  posted_date: string | null;
+}
+
+export interface UpdateLead {
+  title: string;
+  description: string;
+  url: string;
+  budget: string | null;
   location: string | null;
   technologies: string | null;
   client_name: string | null;
@@ -152,14 +164,23 @@ export interface Application {
   lead_title: string | null;
   lead_url: string | null;
   lead_source: string | null;
+  interview_date: string | null;
+  outcome: string | null;
+  resume_id: number | null;
+  draft_cover_letter: string | null;
+  draft_proposal: string | null;
 }
 
 export interface NewApplication {
   lead_id: number;
   client_id?: number | null;
+  status?: string | null;
   company?: string | null;
   contact?: string | null;
   notes?: string | null;
+  resume_id?: number | null;
+  draft_cover_letter?: string | null;
+  draft_proposal?: string | null;
 }
 
 export interface ApplicationUpdate {
@@ -169,11 +190,25 @@ export interface ApplicationUpdate {
   interviewed_at?: string | null;
   offered_at?: string | null;
   hired_at?: string | null;
+  interview_date?: string | null;
+  outcome?: string | null;
+  resume_id?: number | null;
   company?: string | null;
   contact?: string | null;
   next_scheduled?: string | null;
   notes?: string | null;
+  draft_cover_letter?: string | null;
+  draft_proposal?: string | null;
   follow_up: boolean;
+}
+
+export interface ApplicationHistoryEvent {
+  id: number;
+  application_id: number;
+  event_type: string;
+  status: string;
+  occurred_at: string;
+  note: string | null;
 }
 
 export interface Profile {
@@ -297,6 +332,17 @@ export interface OpportunityMetadata {
   original_source_url: string | null;
   duplicate_of: number | null;
   review_status: string;
+}
+
+export interface OpportunityFreshness {
+  lead_id: number;
+  title: string;
+  source: string;
+  url: string;
+  expiry_date: string | null;
+  last_checked_at: string | null;
+  verification_status: string;
+  availability_status: "active" | "stale" | "expired" | "unverified" | "needs_review";
 }
 
 export interface OutreachDraft {

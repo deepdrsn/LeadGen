@@ -266,3 +266,25 @@ pub struct OpportunityMetadata {
     pub duplicate_of: Option<i64>,
     pub review_status: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpportunityFreshness {
+    pub lead_id: i64,
+    pub title: String,
+    pub source: String,
+    pub url: String,
+    pub expiry_date: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub verification_status: String,
+    pub availability_status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplicationHistoryEvent {
+    pub id: i64,
+    pub application_id: i64,
+    pub event_type: String,
+    pub status: String,
+    pub occurred_at: String,
+    pub note: Option<String>,
+}

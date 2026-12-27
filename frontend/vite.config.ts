@@ -24,6 +24,7 @@ export default defineConfig({
       "/settings": backend,
       "/scrape": backend,
       "/resumes": backend,
+      "/admin": backend,
     },
   },
   test: {

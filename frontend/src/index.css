@@ -1,15 +1,15 @@
 @import "tailwindcss";
 
 :root {
-  --app-bg: #f6f7f9;
+  --app-bg: #f7f0e8;
   --surface: #ffffff;
-  --surface-subtle: #f8fafc;
-  --text: #172033;
+  --surface-subtle: #fff7f0;
+  --text: #1e293b;
   --text-muted: #64748b;
-  --border: #e2e8f0;
-  --accent: #4f46e5;
-  --accent-hover: #4338ca;
-  --sidebar: #111827;
+  --border: #facc15;
+  --accent: #ff5c00;
+  --accent-hover: #ea580c;
+  --sidebar: #3e2407;
 }
 
 * { box-sizing: border-box; }
@@ -32,15 +32,18 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-button, input, select, textarea { font: inherit; }
 button, a, input, select, textarea { outline-offset: 2px; }
-input::placeholder, textarea::placeholder { color: #94a3b8; opacity: 1; }
+input::placeholder, textarea::placeholder { color: #9ca3af; opacity: 1; }
 
 .card {
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 2px solid var(--border);
+  border-radius: 16px;
   background: var(--surface);
-  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+}
+
+.card:hover {
+  border-color: var(--accent);
 }
 
 .page-header {
@@ -54,7 +57,7 @@ input::placeholder, textarea::placeholder { color: #94a3b8; opacity: 1; }
 
 .page-title {
   margin: 0;
-  color: #172033;
+  color: var(--text);
   font-size: clamp(20px, 2vw, 24px);
   line-height: 1.25;
   font-weight: 700;
@@ -70,22 +73,22 @@ input::placeholder, textarea::placeholder { color: #94a3b8; opacity: 1; }
 .table-shell {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 2px solid var(--border);
+  border-radius: 16px;
   background: var(--surface);
 }
 
 .table-shell table { min-width: 760px; }
 .table-shell th {
   background: var(--surface-subtle);
-  color: #64748b;
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
-.table-shell td { color: #475569; }
-.table-shell tbody tr:hover td { background: #f8fafc; }
+.table-shell td { color: var(--text-muted); }
+.table-shell tbody tr:hover td { background: var(--surface-subtle); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -94,4 +97,18 @@ input::placeholder, textarea::placeholder { color: #94a3b8; opacity: 1; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Custom Orange Buttons */
+.btn-orange {
+  @apply bg-orange-600 text-white hover:bg-orange-500 focus:bg-orange-600 focus:ring-2 focus:ring-orange-500/20;
+}
+
+.btn-orange-outline {
+  @apply border-2 border-orange-600 text-orange-600 hover:bg-orange-500 focus:bg-orange-500 focus:text-white;
+}
+
+/* Orange gradients */
+.gradient-orange {
+  background: linear-gradient(135deg, #ff5c00 0%, #ea580c 100%);
 }

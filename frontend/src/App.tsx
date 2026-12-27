@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useState, useCallback, useRef, useEffect, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import WelcomeOverlay from "./components/WelcomeOverlay";
@@ -17,7 +17,8 @@ const Applications = lazy(() => import("./pages/Applications"));
 const Discover = lazy(() => import("./pages/Discover"));
 const Clients = lazy(() => import("./pages/Clients"));
 const Settings = lazy(() => import("./pages/Settings"));
-const LinkedinCallback = lazy(() => import("./pages/LinkedinCallback"));
+const Admin = lazy(() => import("./pages/admin/Admin"));
+const Landing = lazy(() => import("./pages/Landing"));
 const Login = lazy(() => import("./pages/Login"));
 
 type AuthState = "checking" | "authed" | "guest";
@@ -43,7 +44,6 @@ export default function App() {
       .authStatus()
       .then((s) => finisPreAuth(s.authenticated, s.username, s.role))
       .catch(() => {
-        // Backend unreachable: let the app try to render; pages will surface errors.
         finisPreAuth(Boolean(auth.getToken()), null, "user");
       });
   }, [finisPreAuth]);
@@ -64,7 +64,6 @@ export default function App() {
     setUsername(uname);
     setRole(urole);
     setAuthState("authed");
-    // Play the welcome animation once per session
     if (!sawWelcome.current) {
       sawWelcome.current = true;
       setWelcome(true);
@@ -95,7 +94,8 @@ export default function App() {
         <ErrorBoundary>
         <Suspense fallback={<div className="grid min-h-screen place-items-center bg-slate-950"><Spinner className="h-8 w-8" /></div>}>
         <Routes>
-          <Route path="/linkedin/callback" element={<LinkedinCallback />} />
+          <Route path="/landing" element={<Landing />} />
+          <Route path="/login" element={<Login onSuccess={handleAuthed} />} />
           <Route element={<Layout />}>
             <Route path="/" element={<Dashboard />} />
             <Route path="/leads" element={<Leads />} />
@@ -103,7 +103,8 @@ export default function App() {
             <Route path="/discover" element={<Discover />} />
             <Route path="/clients" element={<Clients />} />
             <Route path="/settings" element={<Settings />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="*" element={<Navigate to="/landing" replace />} />
           </Route>
         </Routes>
         </Suspense>

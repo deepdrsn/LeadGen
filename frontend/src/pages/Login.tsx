@@ -1,106 +1,173 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { api, auth } from "../api";
-import Button from "../components/Button";
 import { useToast } from "../components/Toast";
+import { Icon } from "../components/Icon";
 
-type Mode = "login" | "register";
-
-export default function Login({ onSuccess }: { onSuccess?: (username: string, role?: string) => void }) {
-  const [mode, setMode] = useState<Mode>("login");
+function AuthShell({ signup: initialSignup = false, onSuccess }: { signup?: boolean; onSuccess?: (username: string) => void }) {
+  const [signup, setSignup] = useState(initialSignup);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [remember, setRemember] = useState(true);
+  const [accepted, setAccepted] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [submitErrors, setSubmitErrors] = useState<string[]>([]);
   const { notify } = useToast();
 
-  const switchMode = () => {
-    setMode(mode === "login" ? "register" : "login");
-  };
-
-  const login = async () => {
-    try {
-      const result = await api.login(username, password);
-      if (result.token) {
-        auth.setToken(result.token);
-        onSuccess?.(result.username, result.role);
-        notify(`Logged in as ${result.username}`, "success");
-      } else {
-        notify("Login failed", "error");
-      }
-    } catch (e) {
-      notify("Cannot reach the backend", "error");
+  const validateUsername = useCallback(() => {
+    if (!username.trim()) {
+      setError("Username is required");
+    } else if (username.trim().length < 3 || username.trim().length > 64) {
+      setError("Username must be 3-64 characters");
+    } else if (!/^[A-Za-z0-9_.-]+$/.test(username.trim())) {
+      setError("Usernames can only contain letters, digits, _ - .");
+    } else {
+      setError("");
     }
-  };
+  }, [username]);
 
-  const register = async () => {
-    try {
-      const result = await api.register(username, password);
-      if (result.token) {
-        auth.setToken(result.token);
-        onSuccess?.(result.username, result.role);
-        notify(`Account created: ${result.username}`, "success");
-      } else {
-        notify(result.message || "Registration failed", "error");
-      }
-    } catch (e) {
-      notify("Cannot reach the backend", "error");
+  const submit = useCallback(async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setSubmitErrors([]);
+    if (!username.trim() && !password) {
+      setSubmitErrors(["Username is required", "Password is required"]);
+      return;
     }
-  };
+    if (!username.trim()) {
+      setError("Username is required");
+      return;
+    }
+    if (username.trim().length < 3 || username.trim().length > 64) {
+      setError("Username must be 3-64 characters");
+      return;
+    }
+    if (!/^[A-Za-z0-9_.-]+$/.test(username.trim())) {
+      setError("Usernames can only contain letters, digits, _ - .");
+      return;
+    }
+    if (!password) {
+      setError("Password is required");
+      return;
+    }
+    if (signup && password.length < 8) {
+      setError("Password must be at least 8 characters");
+      return;
+    }
+    if (signup && password !== confirm) {
+      setError("Passwords do not match");
+      return;
+    }
+    if (signup && !accepted) {
+      setError("Please check the box to continue.");
+      return;
+    }
+    if (!remember && !signup) {
+      // The backend token remains in the existing session key. Remember-me is a UX preference;
+      // no credentials are persisted.
+    }
+    setLoading(true);
+    try {
+      const result = signup
+        ? await api.register(username.trim(), password)
+        : await api.login(username.trim(), password);
+      auth.setToken(result.token);
+      notify(signup ? "Account created" : `Welcome back, ${result.username}`, "success");
+      onSuccess?.(result.username);
+      if (!onSuccess) window.location.assign("/app");
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Authentication failed";
+      setError(message);
+      notify(message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [accepted, confirm, notify, onSuccess, password, remember, signup, username]);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-8 border border-slate-200">
-        <h2 className="text-2xl font-bold text-slate-900 mb-6 text-center">
-          {mode === "login" ? "Sign In" : "Create Account"}
-        </h2>
-        <form
-          onSubmit={mode === "login" ? login : register}
-          className="grid gap-4"
-        >
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">Username</label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Username"
-              required
-            />
+    <div className="auth-page">
+      <aside className="auth-visual">
+        <a className="auth-brand" href="/">
+          <span className="brand-mark">L</span>
+          <span>Lead<span className="brand-orange">Gen</span></span>
+        </a>
+        <div className="auth-copy">
+          <div className="kicker">{signup ? "GET STARTED" : "A CLEARER WAY FORWARD"}</div>
+          <h2>{signup ? "Your next opportunity could start here." : "Good to have you back."}</h2>
+          <p>{signup
+            ? "Save the searching, follow-ups, and little details for one place. You can get started in a minute."
+            : "Your leads and next steps are right where you left them."}</p>
+          <div className="auth-points">
+            <span>✦ Find opportunities that fit</span>
+            <span>✦ Keep your next steps in view</span>
+            <span>✦ Make follow-ups easier</span>
           </div>
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">Password (8+ chars)</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password"
-              required
-            />
-          </div>
-          {mode === "register" && (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Confirm Password</label>
-              <input
-                type="password"
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-                placeholder="Confirm Password"
-                required
-              />
+        </div>
+        <small>LEADGEN · FIND. CONNECT. GROW.</small>
+      </aside>
+      <main className="auth-main">
+        <a className="auth-back" href="/">← Back to website</a>
+        <div className="auth-card">
+          <div className="kicker">{signup ? "A FRESH START" : "YOUR WORKSPACE AWAITS"}</div>
+          <h1>{signup ? "Let’s get you started." : "Welcome back."}</h1>
+          <p className="auth-sub">{signup
+            ? "Create a login and keep your opportunities moving."
+            : "Sign in and pick up where you left off."}</p>
+          <form className="auth-form" onSubmit={submit}>
+            <div className="field">
+              <label htmlFor="username">Username</label>
+              <input id="username" className="input" type="text" autoComplete="username" value={username} onChange={(e) => { setUsername(e.target.value); if (error) setError(""); }} onBlur={validateUsername} placeholder={signup ? "Pick a username" : "Your username"} aria-describedby={signup ? "username-help" : undefined} />
+              {signup && <small className="field-hint" id="username-help">3–64 characters. Letters, numbers, dots, dashes, and underscores.</small>}
             </div>
-          )}
-          <Button type="submit" className="w-full">
-            {mode === "login" ? "Sign In" : "Create Account"}
-          </Button>
-        </form>
-        <p className="mt-4 text-sm text-slate-500 text-center">
-          {mode === "login"
-            ? "Don't have an account? "
-            : "Already have an account? "}
-          <span onClick={switchMode} className="cursor-pointer underline underline-offset-2 text-indigo-600">
-            {mode === "login" ? "Create Account" : "Sign In"}
-          </span>
-        </p>
-      </div>
+            <div className="field">
+              <label htmlFor="password">Password</label>
+              <div className="password-wrap">
+                <input id="password" className="input" type={showPassword ? "text" : "password"} autoComplete={signup ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={signup ? "At least 8 characters" : "Enter your password"} />
+                <button type="button" className="password-toggle" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((visible) => !visible)}>
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
+            </div>
+            {signup && (
+              <>
+                <div className="field">
+                  <label htmlFor="confirm">Confirm password</label>
+                  <input id="confirm" className="input" type={showPassword ? "text" : "password"} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Enter password again" />
+                </div>
+                <label className="auth-check auth-terms"><input type="checkbox" checked={accepted} onChange={(e) => { setAccepted(e.target.checked); if (e.target.checked) setError(""); }} /> I’ll use LeadGen to manage my own opportunities and account information.</label>
+              </>
+            )}
+            {!signup && (
+              <div className="auth-options">
+                <label className="auth-check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember me</label>
+              </div>
+            )}
+            {submitErrors.map((message) => <div className="notice error" role="alert" key={message}>{message}</div>)}
+            {error && <div className="notice error" role="alert">{error}</div>}
+            <button className="btn btn-primary auth-submit" type="submit" disabled={loading}>
+              {loading ? "Please wait..." : signup ? "Create account" : "Log in"}
+              <Icon name="arrowUp" className="h-4 w-4" />
+            </button>
+          </form>
+          <div className="auth-switch">
+            {signup ? "Already have an account?" : "New to LeadGen?"}
+            {" "}
+            <button type="button" className="auth-switch-button" onClick={() => { setSignup((current) => !current); setError(""); setSubmitErrors([]); }}>
+              {signup ? "Sign in" : "Create an account"}
+            </button>
+          </div>
+        </div>
+      </main>
     </div>
   );
+}
+
+export default function LoginPage({ onSuccess }: { onSuccess?: (username: string) => void } = {}) {
+  return <AuthShell onSuccess={onSuccess} />;
+}
+
+export function SignupPage() {
+  return <AuthShell signup />;
 }

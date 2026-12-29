@@ -67,6 +67,13 @@ export default function Leads() {
     navigate(location.pathname, { replace: true, state: null });
   }, [leads, loading, location.pathname, location.state, navigate]);
 
+  useEffect(() => {
+    const openImport = (location.state as { openImport?: boolean } | null)?.openImport;
+    if (!openImport) return;
+    setImportOpen(true);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.pathname, location.state, navigate]);
+
   const deleteLead = async (id: number) => {
     try {
       await api.deleteLead(id);
@@ -122,13 +129,13 @@ export default function Leads() {
 
   return (
     <div className="space-y-5">
-      <div className="page-header">
+      <div className="discover-heading leads-top-heading">
         <div>
-          <h1 className="page-title">Leads</h1>
-          <p className="page-description">Review, score, and manage discovered opportunities</p>
+          <h1>Leads</h1>
+          <p>Review, score, and manage discovered opportunities</p>
         </div>
         <Button
-          variant="primary"
+          variant="orange"
           size="sm"
           icon={<Icon name="plus" className="h-4 w-4" />}
           onClick={() => setImportOpen(true)}
@@ -137,67 +144,48 @@ export default function Leads() {
         </Button>
       </div>
 
-      <div className="card p-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-6">
-          {/* Filters */}
-          <div className="sm:col-span-2">
-            <div className="space-y-3">
-              <label className="block text-sm font-medium text-slate-700 mb-1">
-                Search
-              </label>
-              <input
-                type="text"
-                value={filters.q}
-                onChange={(e) => setFilters({ ...filters, q: e.target.value })}
-                placeholder="Search leads…"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
-                aria-label="Search leads"
-              />
-
-              <label className="block text-sm font-medium text-slate-700 mb-1">
-                Status
-              </label>
-              <select
-                value={filters.status || "all"}
-                onChange={(e) => setFilters({ ...filters, status: e.target.value || "" })}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
-                aria-label="Filter by status"
-              >
-                <option value="">All statuses</option>
-                {LEAD_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-
-              <label className="block text-sm font-medium text-slate-700 mb-1">
-                Source
-              </label>
-              <select
-                value={filters.source || "all"}
-                onChange={(e) => setFilters({ ...filters, source: e.target.value || "" })}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
-                aria-label="Filter by source"
-              >
-                <option value="">All sources</option>
-                {SOURCES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Action buttons */}
-          <div className="sm:col-span-4 flex gap-2">
-            <Button variant="green" size="sm" onClick={() => setImportOpen(true)}>
-              Import Lead
-            </Button>
-          </div>
-        </div>
-      </div>
+      <section className="discover-toolbar leads-filter-toolbar" aria-label="Lead filters">
+        <label className="discover-search-wrap">
+          <Icon name="search" />
+          <input
+            className="discover-search"
+            type="search"
+            value={filters.q}
+            onChange={(event) => setFilters({ ...filters, q: event.target.value })}
+            placeholder="Search leads..."
+            aria-label="Search leads"
+          />
+        </label>
+        <select
+          value={filters.status}
+          onChange={(event) => setFilters({ ...filters, status: event.target.value })}
+          className="discover-select"
+          aria-label="Filter by status"
+        >
+          <option value="">All statuses</option>
+          {LEAD_STATUSES.map((status) => (
+            <option key={status} value={status}>{status}</option>
+          ))}
+        </select>
+        <select
+          value={filters.source}
+          onChange={(event) => setFilters({ ...filters, source: event.target.value })}
+          className="discover-select"
+          aria-label="Filter by source"
+        >
+          <option value="">All sources</option>
+          {SOURCES.map((source) => (
+            <option key={source} value={source}>{source}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="discover-toolbar-button"
+          onClick={() => setImportOpen(true)}
+        >
+          <Icon name="plus" /> Import Lead
+        </button>
+      </section>
 
       {loading ? (
         <div className="min-h-screen items-center justify-center py-24">

@@ -10,6 +10,8 @@ import Discover from "./pages/Discover";
 import Settings from "./pages/Settings";
 import Landing from "./pages/Landing";
 import LoginPage, { SignupPage } from "./pages/Login";
+import LinkedinCallback from "./pages/LinkedinCallback";
+import Admin from "./pages/admin/Admin";
 import { SessionProvider } from "./session";
 
 export default function App() {
@@ -48,6 +50,7 @@ export default function App() {
       <Route path="/landing" element={<Landing />} />
       <Route path="/login" element={isAuthenticated ? <Navigate to="/app" replace /> : <LoginPage />} />
       <Route path="/signup" element={isAuthenticated ? <Navigate to="/app" replace /> : <SignupPage />} />
+      <Route path="/linkedin/callback" element={<LinkedinCallback />} />
       <Route
         path="/app"
         element={
@@ -71,6 +74,7 @@ export default function App() {
         <Route path="clients" element={<Clients />} />
         <Route path="settings" element={<Settings />} />
         <Route path="profile" element={<Settings />} />
+        <Route path="admin" element={<Admin />} />
         <Route path="*" element={<Navigate to="/app" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

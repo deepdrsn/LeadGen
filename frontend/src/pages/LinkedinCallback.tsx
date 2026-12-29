@@ -38,7 +38,7 @@ export default function LinkedinCallback() {
         if (cancelled) return;
         setMessage("LinkedIn connected. Taking you back to Settings...");
         setPhase("ok");
-        setTimeout(() => navigate("/settings", { replace: true }), 800);
+        setTimeout(() => navigate("/app/settings", { replace: true }), 800);
       } catch (e) {
         if (cancelled) return;
         setMessage(e instanceof Error ? e.message : "Failed to connect LinkedIn.");
@@ -80,7 +80,7 @@ export default function LinkedinCallback() {
             </div>
             <p className="mt-4 text-sm text-slate-700">{message}</p>
             <button
-              onClick={() => navigate("/settings")}
+              onClick={() => navigate("/app/settings")}
               className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-700"
             >
               Back to Settings

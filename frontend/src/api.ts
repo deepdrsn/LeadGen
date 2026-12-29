@@ -306,10 +306,23 @@ export const api = {
     request<{ url: string; state: string }>(
       `/linkedin/auth-url${redirectUri ? `?redirect_uri=${encodeURIComponent(redirectUri)}` : ""}`,
     ),
-  linkedinCallback: (body: { code: string; state?: string; redirect_uri?: string }) =>
+  linkedinCallback: (body: { code: string; state: string; redirect_uri?: string }) =>
     request<unknown>("/linkedin/callback", { method: "POST", body: JSON.stringify(body) }),
   linkedinStatus: () =>
     request<{ connected: boolean; configured: boolean; member_name: string; client_id: string }>(
       "/linkedin/status",
     ),
+  listAdminUsers: () =>
+    request<Array<{ username: string; role: "admin" | "user"; created_at: string }>>(
+      "/admin/users",
+    ),
+  updateAdminRole: (username: string, role: "admin" | "user") =>
+    request<ApiMessage>(`/admin/users/${encodeURIComponent(username)}/role`, {
+      method: "PUT",
+      body: JSON.stringify({ role }),
+    }),
+  deleteAdminUser: (username: string) =>
+    request<ApiMessage>(`/admin/users/${encodeURIComponent(username)}`, {
+      method: "DELETE",
+    }),
 };

@@ -1,8 +1,10 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-const backend = "http://127.0.0.1:8080";
+const backend =
+  loadEnv("development", ".", "VITE_").VITE_API_PROXY_TARGET ??
+  "http://127.0.0.1:8080";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -19,6 +21,11 @@ export default defineConfig({
         target: backend,
         changeOrigin: true,
         secure: false,
+        bypass: (req) => {
+          if (req.method === "GET" && req.url?.split("?")[0] === "/login") {
+            return "/index.html";
+          }
+        },
         configure: (proxy, options) => {
           proxy.on("proxyReq", (proxyReq, req, res) => {
             if (req.path === "/login") {
@@ -78,6 +85,11 @@ export default defineConfig({
         target: backend,
         changeOrigin: true,
         secure: false,
+        bypass: (req) => {
+          if (req.method === "GET" && req.url?.split("?")[0] === "/linkedin/callback") {
+            return "/index.html";
+          }
+        },
       },
       "/settings": {
         target: backend,
@@ -90,6 +102,16 @@ export default defineConfig({
         secure: false,
       },
       "/resumes": {
+        target: backend,
+        changeOrigin: true,
+        secure: false,
+      },
+      "/recommendations": {
+        target: backend,
+        changeOrigin: true,
+        secure: false,
+      },
+      "/skill-gap": {
         target: backend,
         changeOrigin: true,
         secure: false,

@@ -127,9 +127,22 @@ describe("Login form validation", () => {
     await user.type(getUsername(), "alice");
     await user.type(getPassword(), "secret123");
     await user.type(getConfirm(), "secret123");
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /create account/i }));
     expect(api.register).toHaveBeenCalledWith("alice", "secret123");
     expect(auth.setToken).toHaveBeenCalledWith("t");
     expect(onSuccess).toHaveBeenCalledWith("alice");
+  });
+
+  it("requires the account-use confirmation before registering", async () => {
+    const user = userEvent.setup();
+    renderLogin();
+    await user.click(screen.getByRole("button", { name: /create an account/i }));
+    await user.type(getUsername(), "alice");
+    await user.type(getPassword(), "secret123");
+    await user.type(getConfirm(), "secret123");
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+    expect(await screen.findByText("Please check the box to continue.")).toBeInTheDocument();
+    expect(api.register).not.toHaveBeenCalled();
   });
 });

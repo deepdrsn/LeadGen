@@ -88,10 +88,38 @@ impl Db {
     /// Create the user's isolated data database (full schema + default
     /// settings). Called at registration; the file is created lazily by
     /// `user_db_for` on first authenticated use otherwise.
+    ///
+    /// Default keywords are copied from the central database so that new users
+    /// start with usable defaults rather than completely empty profiles.
     pub fn create_user_data(&self, username: &str) -> Result<(), Box<dyn std::error::Error>> {
         let path = user_db_path(username);
         let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
+        // Create the fresh user database with the full schema.
         Db::new(path.to_str().ok_or("bad user path")?)?;
+
+        // Copy default keywords from the central database so the new user has
+        // something to filter discovery by immediately.
+        if let Some(kw) = self.get_setting("keywords") {
+            let kw_value = kw.trim();
+            if !kw_value.is_empty() {
+                // Only set if the per-user DB doesn't already have a value
+                // (it just got created, so it won't, but this is defensive).
+                let exists: Option<String> = self.conn().query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    params!["keywords"],
+                    |r| r.get(0),
+                )
+                .ok();
+                if exists.is_none() || exists.unwrap().to_string().trim().is_empty() {
+                    let _ = self.conn().execute(
+                        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        params!["keywords", kw_value],
+                    );
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -347,6 +375,7 @@ impl Db {
             CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY,
                 password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user',
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -378,7 +407,7 @@ impl Db {
         }
         self.conn().execute_batch(
             "CREATE TABLE IF NOT EXISTS auth_failures (
-                 scope TEXT NOT NULL CHECK(scope IN ('login', 'recovery')),
+                 scope TEXT NOT NULL CHECK(scope IN ('login', 'recovery', 'register')),
                  subject_hash TEXT NOT NULL,
                  attempted_at INTEGER NOT NULL
              );

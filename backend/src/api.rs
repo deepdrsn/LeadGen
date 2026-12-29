@@ -185,6 +185,16 @@ async fn register(
         return Err((StatusCode::BAD_REQUEST, msg.into()));
     }
     let username = req.username.trim().to_string();
+    let now = chrono::Utc::now().timestamp();
+    // Rate-limit registration: max 5 attempts per 15-minute window per username.
+    if !auth::LoginThrottle::try_begin_attempt(&db, "register", username.as_str(), now)
+        .map_err(rusqlite_err)?
+    {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many registration attempts; try again in 15 minutes".into(),
+        ));
+    }
     if db.user_exists(&username) {
         return Err((StatusCode::CONFLICT, "username already taken".into()));
     }
@@ -1307,7 +1317,9 @@ async fn put_profile(
     Json(p): Json<hunt::Profile>,
 ) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
     p.save(&db).map_err(rusqlite_err)?;
-    db.set_setting("location", p.location.as_deref().unwrap_or(""))
+    // Save location with the profile. prefix so it's isolated per-user in the
+    // per-user settings table (same convention as Profile::from_db reads).
+    db.set_setting("profile.location", p.location.as_deref().unwrap_or(""))
         .map_err(rusqlite_err)?;
     hunt::rescore_leads(&db, &p, db.auto_queue_threshold()).map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
@@ -1315,6 +1327,7 @@ async fn put_profile(
     }))
 }
 
+#[allow(clippy::never_loop)]
 async fn upload_resume(
     Extension(db): Extension<Db>,
     mut multipart: Multipart,

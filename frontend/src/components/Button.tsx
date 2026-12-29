@@ -8,7 +8,9 @@ type Variant =
   | "green"
   | "sunglow"
   | "gold"
-  | "pro";
+  | "pro"
+  | "orange"
+  | "orange-outline";
 
 type Size = "sm" | "md";
 
@@ -29,6 +31,10 @@ const variants: Record<Variant, string> = {
     "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-gold-500 text-gold-700 hover:bg-gold-400 disabled:bg-gold-200",
   pro:
     "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-pro-blue text-gold-300 border border-gold-200/20 hover:bg-pro-blue/20",
+  orange:
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed bg-orange-600 text-white hover:bg-orange-500 disabled:bg-orange-300",
+  "orange-outline":
+    "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed border border-orange-600 text-orange-600 hover:bg-orange-500 focus:bg-orange-500 focus:text-white",
 };
 
 const sizes: Record<Size, string> = {
@@ -56,12 +62,7 @@ export default function Button({
   return (
     <button
       disabled={disabled || loading}
-      className={`
-        ${variants[variant]}
-        ${sizes[size]}
-        ${className}
-        ${loading ? "opacity-50 cursor-not-allowed" : ""}
-      `}
+      className={`${variants[variant]} ${sizes[size]} ${className} ${loading ? "opacity-50 cursor-not-allowed" : ""}`}
       {...rest}
     >
       {icon && <span className="flex-shrink-0">{icon}</span>}

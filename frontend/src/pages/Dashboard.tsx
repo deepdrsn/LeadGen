@@ -144,7 +144,7 @@ export default function Dashboard() {
               <Button
                 variant="green"
                 size="sm"
-                onClick={() => navigate("/applications")}
+                onClick={() => navigate("/app/applications")}
               >
                 View all
               </Button>

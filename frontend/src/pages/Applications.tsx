@@ -9,7 +9,7 @@ import EmptyState from "../components/EmptyState";
 import Modal from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 const STAGES: { status: string; label: string; tone: string }[] = [
   { status: "saved", label: "Saved", tone: "text-slate-600" },
@@ -23,6 +23,7 @@ const STAGES: { status: string; label: string; tone: string }[] = [
 const REJECTED = ["rejected", "closed"];
 
 export default function Applications() {
+  const location = useLocation();
   const [apps, setApps] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Application | null>(null);
@@ -31,7 +32,7 @@ export default function Applications() {
   const [historyLoading, setHistoryLoading] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const dueOnly = searchParams.get("due") === "1";
+  const dueOnly = location.pathname.endsWith("/follow-ups") || searchParams.get("due") === "1";
   const { notify } = useToast();
 
   const load = useCallback(async () => {

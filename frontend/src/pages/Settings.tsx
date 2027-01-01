@@ -305,6 +305,11 @@ export default function Settings() {
                 ["portfolio", "Portfolio"],
                 ["linkedin", "LinkedIn"],
                 ["github", "GitHub"],
+                ["upwork", "Upwork"],
+                ["fiverr", "Fiverr"],
+                ["freelancer", "Freelancer"],
+                ["twitter", "Twitter / X"],
+                ["website", "Website"],
                 ["education", "Education"],
                 ["certifications", "Certifications"],
               ] as const).map(([key, label]) => (

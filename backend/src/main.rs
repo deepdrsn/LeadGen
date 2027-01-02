@@ -9,44 +9,110 @@ mod scraper;
 use axum::http::{header, HeaderValue, Method};
 use tower_http::cors::{Any, CorsLayer};
 
-/// Background auto-discovery loop. For every registered account, polls the
-/// reliable remote-job feeds (Remotive, We Work Remotely, RemoteOK — all legal
-/// public APIs) on that user's configured interval, scoring and auto-queueing
-/// high-fit leads into the user's own isolated data database. Disabled unless
-/// `auto_pull_enabled` is set (default off, so dev/staging stays deterministic
-/// and polite).
+/// Checks each registered account's configured interval and enabled source list.
+/// Only sources allowed for automated access are passed to the scraper.
 async fn auto_discovery_loop(users_db: db::Db) {
     use std::time::Duration;
     tracing::info!("auto-discovery worker started");
     loop {
-        for username in users_db.list_users().unwrap_or_default() {
-            let user_db = db::user_db_for(&username);
-            let enabled = user_db.auto_pull_enabled();
-            let interval = user_db.auto_pull_interval_mins().max(10);
-            let keywords = user_db.get_keywords();
-            if enabled && !keywords.is_empty() {
-                tracing::info!(
-                    "auto-discovery pull starting for {username} (every {}m)",
-                    interval
-                );
-                let result = scraper::run_scrape(
-                    user_db.clone(),
-                    &["remotive".to_string(),
-                         "weworkremotely".to_string(),
-                         "remoteok".to_string()],
-                    &keywords,
-                    100,
-                )
-                .await;
-                user_db.set_last_auto_pull(&chrono::Utc::now().naive_utc().to_string());
-                tracing::info!(
-                    "auto-discovery done for {username}: inserted={} errors={}",
-                    result.inserted,
-                    result.errors.len()
-                );
+        let usernames = match users_db.list_users() {
+            Ok(usernames) => usernames,
+            Err(error) => {
+                tracing::error!("auto-discovery could not list accounts: {error}");
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                continue;
             }
+        };
+        for username in usernames {
+            let user_db = db::user_db_for(&username);
+            if !user_db.auto_pull_enabled() {
+                continue;
+            }
+            let interval = user_db.auto_pull_interval_mins().max(10);
+            let now = chrono::Utc::now().naive_utc();
+            if !auto_pull_is_due(user_db.get_last_auto_pull().as_deref(), now, interval) {
+                continue;
+            }
+            let configured_sources = user_db.get_setting("sources");
+            let sources = scraper::configured_automated_sources(configured_sources.as_deref());
+            let keywords = user_db.get_keywords();
+            if sources.is_empty() {
+                tracing::info!(
+                    "auto-discovery skipped for {username}: no automated sources enabled"
+                );
+                continue;
+            }
+            if keywords.is_empty() {
+                tracing::warn!("auto-discovery skipped for {username}: no keywords configured");
+                continue;
+            }
+            tracing::info!(
+                "auto-discovery pull starting for {username} (every {}m, sources: {})",
+                interval,
+                sources.join(",")
+            );
+            let result = scraper::run_scrape(user_db.clone(), &sources, &keywords, 100).await;
+            if let Err(error) =
+                user_db.set_last_auto_pull(&chrono::Utc::now().naive_utc().to_string())
+            {
+                tracing::error!("auto-discovery could not save last pull for {username}: {error}");
+            }
+            tracing::info!(
+                "auto-discovery done for {username}: inserted={} errors={}",
+                result.inserted,
+                result.errors.len()
+            );
         }
-        tokio::time::sleep(Duration::from_secs(600)).await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+fn auto_pull_is_due(
+    last_pull: Option<&str>,
+    now: chrono::NaiveDateTime,
+    interval_mins: u64,
+) -> bool {
+    let Some(last_pull) = last_pull else {
+        return true;
+    };
+    let last_pull = chrono::DateTime::parse_from_rfc3339(last_pull)
+        .map(|date| date.naive_utc())
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(last_pull, "%Y-%m-%d %H:%M:%S%.f"))
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(last_pull, "%Y-%m-%d %H:%M:%S"));
+    let Ok(last_pull) = last_pull else {
+        return true;
+    };
+    let interval_mins = interval_mins.max(10).min(i64::MAX as u64) as i64;
+    now.signed_duration_since(last_pull) >= chrono::Duration::minutes(interval_mins)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auto_pull_is_due;
+    use chrono::{NaiveDate, NaiveDateTime};
+
+    fn at(hour: u32, minute: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 5, 1)
+            .unwrap()
+            .and_hms_opt(hour, minute, 0)
+            .unwrap()
+    }
+
+    #[test]
+    fn auto_discovery_respects_interval_and_first_run() {
+        assert!(auto_pull_is_due(None, at(12, 0), 30));
+        assert!(!auto_pull_is_due(
+            Some("2026-05-01 11:31:00"),
+            at(12, 0),
+            30
+        ));
+        assert!(auto_pull_is_due(Some("2026-05-01 11:30:00"), at(12, 0), 30));
+        assert!(!auto_pull_is_due(
+            Some("2026-05-01 11:55:00"),
+            at(12, 0),
+            10
+        ));
+        assert!(auto_pull_is_due(Some("not a timestamp"), at(12, 0), 10));
     }
 }
 
@@ -116,12 +182,26 @@ async fn main() {
                 .collect();
             CorsLayer::new()
                 .allow_origin(origins)
-                .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE, Method::OPTIONS])
+                .allow_methods([
+                    Method::GET,
+                    Method::POST,
+                    Method::PUT,
+                    Method::PATCH,
+                    Method::DELETE,
+                    Method::OPTIONS,
+                ])
                 .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
         }
         _ => CorsLayer::new()
             .allow_origin(Any)
-            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE, Method::OPTIONS])
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
             .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION]),
     };
 

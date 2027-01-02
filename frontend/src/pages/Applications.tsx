@@ -22,6 +22,18 @@ const STAGES: { status: string; label: string; tone: string }[] = [
 
 const REJECTED = ["rejected", "closed"];
 
+function dateTimeLocalValue(value: string | null): string {
+  if (!value) return "";
+  const normalized = value.includes("T") ? value : value.replace(" ", "T");
+  const zoned = /(?:Z|[+-]\d{2}:\d{2})$/i.test(normalized)
+    ? normalized
+    : `${normalized}Z`;
+  const parsed = new Date(zoned);
+  if (Number.isNaN(parsed.getTime())) return "";
+  const local = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
 export default function Applications() {
   const location = useLocation();
   const [apps, setApps] = useState<Application[]>([]);
@@ -299,7 +311,7 @@ function EditApplicationModal({
   const [status, setStatus] = useState(app.status);
   const [company, setCompany] = useState(app.company ?? "");
   const [contact, setContact] = useState(app.contact ?? "");
-  const [next, setNext] = useState(app.next_scheduled ?? "");
+  const [next, setNext] = useState(() => dateTimeLocalValue(app.next_scheduled));
   const [notes, setNotes] = useState(app.notes ?? "");
   const [appliedAt, setAppliedAt] = useState(app.applied_at?.slice(0, 10) ?? "");
   const [interviewDate, setInterviewDate] = useState(app.interview_date?.slice(0, 10) ?? "");
@@ -308,13 +320,17 @@ function EditApplicationModal({
   const { notify } = useToast();
 
   const save = async () => {
+    if (next && Number.isNaN(new Date(next).getTime())) {
+      notify("Choose a valid follow-up date and time", "error");
+      return;
+    }
     setSaving(true);
     try {
       await api.updateApplication(app.id, {
         status,
         company,
         contact,
-        next_scheduled: next,
+        next_scheduled: next ? new Date(next).toISOString() : "",
         notes,
         applied_at: appliedAt,
         interview_date: interviewDate,
@@ -399,7 +415,18 @@ function EditApplicationModal({
           <label className={label} htmlFor="app-next">
             Next follow-up (when)
           </label>
-          <input id="app-next" className={input} value={next} onChange={(e) => setNext(e.target.value)} placeholder="YYYY-MM-DD HH:MM" />
+          {app.next_scheduled && !dateTimeLocalValue(app.next_scheduled) && (
+            <p className="mt-1 text-xs text-amber-700">
+              The saved follow-up date is invalid. Choose a replacement or leave this field empty to clear it.
+            </p>
+          )}
+          <input
+            id="app-next"
+            type="datetime-local"
+            className={input}
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
         </div>
         <div>
           <label className={label} htmlFor="app-notes">

@@ -1,90 +1,56 @@
 # LeadGen Project Progress
 
-**Status:** Phase 1 and Phase 2 completed. Critical security, authentication, and data isolation fixes implemented.
+This file is the current milestone summary. It supersedes earlier task lists that described unimplemented or broken features before the final completion work.
 
-## Phase 1: Critical security and authentication issues - COMPLETED
+## Completed milestones
 
-### Task 1.1: Fix CORS configuration
-- File: `backend/src/main.rs`
-- Change: Added explicit `localhost:5173` origin check; default still `Any` for local dev but with clearer structure
-- Status: COMPLETED
+### Milestone 1 — Security and database safety
 
-### Task 1.2: Add rate limiting to register endpoint
-- File: `backend/src/api.rs` (register handler), `backend/src/db.rs` (auth_failures table)
-- Change: Added `LoginThrottle::try_begin_attempt` with scope "register" and 15-min window / max 5 attempts (same as login); Added "register" to CHECK constraint: `scope IN ('login', 'recovery', 'register')`
-- Status: COMPLETED
+- Per-user SQLite connection lifecycle and account deletion/re-registration safeguards implemented.
+- Regression test covers deletion followed by same-username registration.
+- User isolation, role checks, and application event/legacy initialization covered by tests.
+- No existing database was migrated as part of the milestone.
 
-### Task 1.3: Fix frontend API method name mismatches
-- File: `frontend/src/api.ts`
-- Verified: All methods called from `Settings.tsx` exist in `api.ts` (saveKeywords, saveSources, saveProfile, getProfile, etc.)
-- Frontend build `npm run build`: PASSES
-- Frontend typecheck `npm run typecheck`: PASSES
-- Frontend tests `npm test`: 19/19 passing
-- Status: COMPLETED
+### Milestone 2 — Database initialization
 
-### Task 1.4: Verify authentication middleware correctly isolates per-user data
-- File: `backend/src/api.rs` (auth_middleware)
-- Verified: Middleware checks Bearer token, resolves username via `auth::username_for_token`, injects user-specific `Db` extension
-- All protected routes require `Authorization: Bearer <token>`
-- Per-user data isolation via separate `user_<sha256(username)> .db` files
-- Status: COMPLETED
+- Fresh registry and user databases initialize repeatably from the current schema.
+- Schema relationships, constraints, indexes, and `application_events` initialization have disposable-database coverage.
+- Account registration and application status/event history are covered by backend tests.
+- Legacy compatibility remains only for supported local development data; no new migration framework was introduced.
 
-## Phase 2: Database integrity and account isolation - COMPLETED
+### Milestone 3 — Missing user workflows
 
-### Task 2.1: Fix shared settings table for per-user isolation
-- **Issue:** Central `settings` table is shared across all users, meaning all users see the same keywords and profile settings
-- **Fix:** 
-  - Fixed `put_profile` handler to use `profile.location` key instead of bare `location` key (was causing profile data inconsistency — `Profile::from_db` reads `profile.*` keys but `put_profile` was writing bare `location`)
-  - Updated `create_user_data` to copy default keywords from central DB to per-user DB on user creation, so new users start with usable keywords for lead filtering instead of completely empty profiles
-- **File:** `backend/src/db.rs` (create_user_data), `backend/src/api.rs` (put_profile)
-- Status: COMPLETED
+- Connected editable application assistance and password recovery to the UI.
+- Scheduled discovery honors enabled automated-source preferences and polling intervals.
+- Client conversion, supported opportunity metadata, freshness display, and follow-up validation were completed.
 
-### Task 2.2: Verify per-user database creation and migration works
-- Verified: `create_user_data` now seeds default keywords; `user_db_for` creates per-user DBs with full schema
-- All 99 backend tests pass
-- **File:** `backend/src/db.rs`
-- Status: COMPLETED
+### Milestone 4 — Integrated end-to-end verification
 
-## Phase 3: Backend API correctness - COMPLETED (cont.)
+- Completed the synthetic-account journey through registration, profile, PDF/DOCX review, opportunity import, recommendations, drafts, applications, follow-ups, clients, recovery, authorization, deletion/re-registration, and logout.
+- Fixed the missing Leads-to-client conversion action and a tablet responsive-breakpoint issue.
+- Verified responsive routes at desktop/tablet/mobile widths in Chromium; did not contact live opportunity providers.
 
-### Task 3.1: Verify all API handlers have proper input validation and error handling
-- Verified: All API handlers compile and 99/99 tests pass
-- **File:** `backend/src/api.rs`, `backend/src/db.rs`
-- Status: COMPLETED
+### Milestone 5 — Readiness and academic documentation
 
-## Test Results Summary
+- Corrected currency display for explicit currency strings and added tests.
+- Portaled shared modals out of app stacking contexts and verified resume-review close behavior in a narrow browser viewport.
+- Updated active documentation and added the academic project guide.
+- Reviewed deployment configuration; no deployment was performed.
 
-**Backend:**
-- `cargo check`: PASSES
-- `cargo test`: 99/99 passing
-- `cargo clippy`: 4 warnings (non-critical: unused mut, dead code)
-- `cargo fmt --check`: PASSES
+## Evidence and boundaries
 
-**Frontend:**
-- `npm run typecheck`: PASSES
-- `npm run build`: PASSES
-- `npm test`: 19/19 passing
+The current test suite verifies implementation behavior, not external provider reliability, hiring outcomes, production security, or recommendation quality on real data. The evaluation fixture is synthetic. Browser evidence is from Chromium and disposable SQLite data.
 
-## Remaining Problems (priority order)
+Current checked commands: `cargo check`, `cargo test`, `npm.cmd test`, `npm.cmd run build`, and `git diff --check`. Exact counts are recorded in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-1. **No admin/role-based access control** - all authenticated users have full API access
-2. **No persistent session renewal or recovery strategy** - sessions disappear on restart; recovery key flow exists but not verified end-to-end
-3. **CORS defaults to any origin** - need production config (`CORS_ORIGIN` env var set to frontend domain)
-4. **No integration tests** - critical gap (no E2E verification of workflows: register→login→leads→application→client)
-5. **SQLite error messages exposed in API responses** - medium severity, log details server-side, show generic messages to users
-6. **Resume PDF/DOCX text extraction not verified at runtime** - extractors exist but no end-to-end test
-7. **LinkedIn OAuth not fully verified end-to-end** - authorization URL, code exchange, token storage
-8. **No password strength policy** - 8-char minimum only, no breach checks or entropy validation
-9. **No CSRF/origin policy for bearer token auth** - permissive CORS makes bearer tokens vulnerable if CORS is misconfigured
-10. **Password recovery flow not verified** - recovery key shown once on generation, no verified end-to-end flow test
+## Open work before public deployment
 
-## Next Steps (Phase 4+)
+1. Require a non-empty exact `CORS_ORIGIN` and validate production origin configuration.
+2. Provide durable SQLite storage and backup/restore rehearsal; do not run multiple worker instances without coordination.
+3. Sanitize database/internal error responses and review logging/privacy.
+4. Add trusted proxy-aware/IP rate limits in addition to account-scoped throttling.
+5. Review storage protection for profile, resume, OAuth, and recovery data.
+6. Run a deployment rehearsal, provider policy review, and broader cross-browser/load checks.
+7. Expand independently reviewed recommendation labels before making accuracy claims.
 
-1. Implement admin/role-based access control (roles API, admin middleware)
-2. Verify password recovery flow end-to-end (test recovery key generation and usage)
-3. Configure production CORS settings (set `CORS_ORIGIN` env var to deployed frontend domain)
-4. Write integration tests for critical workflows (E2E: register → login → create lead → rescore → application → client)
-5. Address resume text extraction verification
-6. Verify LinkedIn OAuth flow end-to-end
-7. Add password strength policy enhancement
-8. Add CSRF/origin policy for bearer token authentication
+Do not use a local pre-existing SQLite file for tests. See [SETUP.md](SETUP.md).

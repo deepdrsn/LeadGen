@@ -69,16 +69,34 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 20000): 
   } finally {
     clearTimeout(timer);
   }
-  if (res.status === 401 && !path.startsWith("/login") && !path.startsWith("/register")) {
+  if (
+    res.status === 401 &&
+    !path.startsWith("/login") &&
+    !path.startsWith("/register") &&
+    !path.startsWith("/auth/recover-password")
+  ) {
     auth.clearToken();
     emitUnauthorized();
   }
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
     try {
-      const body = await res.json();
-      if (typeof body === "string" && body) message = body;
-      else if (body && typeof body.message === "string") message = body.message;
+      const bodyText = await res.text();
+      if (bodyText) {
+        try {
+          const body: unknown = JSON.parse(bodyText);
+          if (typeof body === "string") message = body;
+          else if (
+            body &&
+            typeof body === "object" &&
+            "message" in body &&
+            typeof body.message === "string"
+          ) message = body.message;
+          else message = bodyText;
+        } catch {
+          message = bodyText;
+        }
+      }
     } catch {
       /* keep fallback message */
     }
@@ -98,10 +116,10 @@ export const api = {
     }),
     listOpportunityFreshness: () =>
       request<OpportunityFreshness[]>("/leads/freshness"),
-    updateOpportunityFreshness: (id: number, verification_status: string) =>
+    updateOpportunityFreshness: (id: number, availability_status: string) =>
       request<ApiMessage>(`/leads/${id}/freshness`, {
         method: "PUT",
-        body: JSON.stringify({ verification_status }),
+        body: JSON.stringify({ availability_status }),
       }),
   logout: () => request<{ message?: string }>("/auth/logout", { method: "POST" }),
   authStatus: () => request<{ authenticated: boolean; username: string | null; role?: string | null }>("/auth/status"),

@@ -1,66 +1,38 @@
 # LeadGen Backend
 
-Rust API server for the LeadGen platform. Serves opportunity discovery, client management, and application tracking.
+Rust/Axum REST API for the LeadGen academic prototype.
 
-## Stack
+## Run safely
 
-- **Rust** (edition 2021)
-- **Axum** 0.7 web framework
-- **SQLite** via `rusqlite` (bundled)
-- **reqwest** for scraping, **rss** for Upwork feeds
-
-## Run
-
-```bash
-cargo run
-```
-
-Serves on `:8080` (override with `BIND` env var). Creates `leadgen.db` on first run.
+See the root [SETUP.md](../SETUP.md) for loopback-only local instructions using a fresh temporary database. The default database path is `leadgen.db` in the backend working directory; startup initializes/upgrades that file. Do not use the default blindly if an existing file may contain data.
 
 ## Environment
 
 | Variable | Default | Description |
-|----------|---------|-------------|
-| `BIND` | `0.0.0.0:8080` | Listen address |
-| `DATABASE_PATH` | `leadgen.db` | SQLite file path (account registry; each user also gets a `user_<name>.db` data file in the same directory) |
-| `CORS_ORIGIN` | `http://localhost:5173` | Allowed frontend origin (comma-separated allowed) |
+|---|---|---|
+| `DATABASE_PATH` | `leadgen.db` | Central account registry path. Hashed per-user SQLite files are created beside it. |
+| `BIND` | value derived from `PORT`, else `0.0.0.0:8080` | Listener address; takes precedence over `PORT`. |
+| `PORT` | `8080` | Used when `BIND` is unset. |
+| `CORS_ORIGIN` | any origin if unset/blank | Comma-separated exact allowed origins; configure explicitly when hosted. |
+| `LEADGEN_ADMIN_USER` | unset | Promote this existing account only when the registry has no administrator. |
+
+Rust does not automatically load `.env`; configure the process environment or host settings. Do not store secrets in source control.
+
+## Database initialization
+
+The registry and each user database are initialized from the current schema in transactions. Per-user data includes leads, clients, profile/settings, resumes, applications, `application_events`, opportunity metadata, duplicate records, and indexes/relationships. Tests cover fresh repeatable initialization and application event history.
+
+Compatibility code remains for older local development databases (additive schema changes, safe per-user filename copying/verification, and guarded legacy-table handling). It is not required for a clean database, but do not remove it without reviewing the data it protects. A nonempty obsolete contracts table stops startup for review. Existing databases have not been opened or migrated by Milestone 5.
+
+## Discovery
+
+The worker checks each account every 30 seconds. When enabled and due, it honors the configured minimum interval (10 minutes), source selection, and keyword settings. Automated access is allowlisted to Indeed RSS, Remotive API, We Work Remotely RSS, and RemoteOK API. Other services are not automatically fetched. Live source reliability was not verified.
 
 ## Tests
 
-```bash
+```powershell
+cargo check
 cargo test
 ```
 
-Covers the source scrapers (remotive, weworkremotely, remoteok, indeed, upwork,
-freelancer, fiverr) and the database layer (lead insert/dedupe, scoring, schema
-migration, settings, user registration + per-user data isolation).
-
-## Architecture
-
-- `main.rs` — HTTP server bootstrap, tracing, CORS, and the background auto-discovery worker (`auto_discovery_loop`)
-- `auth.rs` — multi-user auth: PBKDF2 password hashing, user-scoped in-memory sessions, auth middleware
-- `api.rs` — all REST route handlers
-- `db.rs` — SQLite schema, migrations, queries; removes an empty legacy contracts table and stops for review if records remain
-- `models.rs` — serde structs shared across the API and DB layers
-- `scraper/` — source collectors: `upwork.rs`, `freelancer.rs`, `fiverr.rs`, `indeed.rs`
-- `hunt.rs` — profile fit-scoring and outreach generation
-
-## Auto-discovery
-
-A background task polls the reliable Indeed RSS feed on a configured interval,
-scores newly inserted leads against the user profile, and marks any lead at/above
-the fit threshold as `queued` for the Discover page. Tuned via settings:
-`auto_pull_enabled`, `auto_pull_interval_mins`, `auto_queue_threshold`. Disabled
-by default.
-
-## Scrapers
-
-| Source | Method | Notes |
-
-| Upwork | Legacy RSS + search-page fallback (`__JOB_POSTINGS_LIST_DATA__`/anchor scan) | Upwork discontinued public RSS (Aug 2024) and bot-blocks scrapers; parser degrades to a source error and recommends manual lead capture |
-| Freelancer | AJAX project search endpoint | Reliable |
-| Fiverr | `__NEXT_DATA__` JSON + regex fallback | Fiverr blocks bots; parser is defensive, falls back gracefully |
-
-## Endpoints
-
-See the root [README](../README.md#api-endpoints) for the full endpoint table.
+Tests use temporary databases and fixtures; do not run the backend against the default local database as a substitute for tests.

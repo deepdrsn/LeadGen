@@ -1,220 +1,66 @@
 # LeadGen Architecture
 
-## 1. System overview
-
-LeadGen is a three-part application:
-
-- React/TypeScript frontend.
-- Rust/Axum REST backend.
-- SQLite persistence.
-
-The application remains a full-stack career opportunity platform; no blockchain or escrow component is part of the current architecture.
-
-## 2. Current architecture
+## Current system
 
 ```text
-Browser
-  |
-  | HTTP / Bearer token
-  v
-Vite frontend / React
-  |
-  | REST JSON
-  v
-Axum API
-  |\
-  | auth middleware
-  | resolve bearer token -> username
-  v
-Per-user Db
-  |
-  v
-SQLite: leadgen.db + user_<username>.db
-
-Axum background worker
-  |
-  v
-Public RSS/APIs/manual sources
+Browser: React 18 + TypeScript + Vite
+   | same-origin development proxy or configured API base URL
+   v
+Rust + Axum REST API
+   |-- public registration/login/recovery/health routes
+   |-- protected user routes (Bearer session)
+   |-- role-protected admin routes
+   |-- scheduled discovery worker
+   |
+   +-- central SQLite registry: accounts, roles, sessions, auth failures
+   +-- separate hashed SQLite database per account:
+       leads, clients, settings/profile, resumes, applications,
+       application_events, opportunity metadata and duplicate review
+   +-- permitted public RSS/API sources (only when enabled)
 ```
 
-## 3. Backend modules
+## Backend responsibilities
 
-### `main.rs`
+- `backend/src/main.rs`: environment configuration, database startup, CORS, tracing, listener, worker.
+- `backend/src/api.rs`: public, protected, and admin routes; request validation and response handling.
+- `backend/src/auth.rs`: PBKDF2-HMAC-SHA256 password hashes, bearer-session lifecycle, and account-scoped attempt throttling.
+- `backend/src/db.rs`: repeatable schema initialization, legacy compatibility, connection cache/retirement, and per-user SQL operations.
+- `backend/src/hunt.rs`: profile/resume handling, opportunity normalization, template assistance, and discovery helpers.
+- `backend/src/matching.rs`: weighted explainable production score plus evaluation matchers and skill-gap functions.
+- `backend/src/scraper/`: automated-source allowlist and parsers for permitted RSS/API sources.
 
-- Initializes tracing and environment variables.
-- Creates the central SQLite database.
-- Sets the per-user database directory.
-- Starts the auto-discovery worker.
-- Configures CORS and TraceLayer.
-- Starts Axum.
+## Frontend responsibilities
 
-### `api.rs`
+- `frontend/src/api.ts`: JSON/multipart API client and local bearer token handling.
+- `frontend/src/App.tsx`: routes and authenticated application shell.
+- `frontend/src/pages/`: login, dashboard, Discover, Leads, Applications, Clients, Settings, and admin UI.
+- `frontend/src/components/`: shared dialogs, navigation, controls, feedback, and layout.
+- `frontend/src/lib/`: shared formatting and UI helpers.
 
-- Defines public/protected routing.
-- Implements bearer authentication middleware.
-- Handles registration/login/logout/status.
-- Handles leads, applications, clients, settings, profile, LinkedIn, scraping, and stats.
+## Data model and initialization
 
-### `auth.rs`
+The central registry stores account identity, password hashes, role, persistent session records, and authentication-failure records. Each registered account receives a separate database named from a one-way hash of its username. The directory is derived from `DATABASE_PATH`, so all account databases must be on the same persistent volume as the registry.
 
-- Generates password PBKDF2 hashes.
-- Generates and validates SQLite-backed bearer sessions.
-- Binds sessions to usernames.
+Current per-user tables include leads, clients, settings, resumes, applications, `application_events`, opportunity metadata, and duplicate-review records, with indexes and foreign keys. Profile fields and preferences are primarily key/value settings rather than normalized profile entities.
 
-### `db.rs`
+`Db::new` creates missing tables/indexes in a transaction and performs supported compatibility upgrades. Fresh database initialization is tested. Existing legacy-database compatibility is retained for local data; it is not a separate versioned migration framework. `application_events` backfills one current-state event for an old application, not its unknown historical transitions. Empty legacy contract tables can be removed; a nonempty one requires review and stops startup.
 
-- Initializes SQLite tables.
-- Executes migrations.
-- Stores account registry users.
-- Creates and caches per-user database connections.
-- Implements lead/client/application/profile/settings queries.
+## Authentication boundaries
 
-### `hunt.rs`
+- Public: health, registration, login, password recovery, and authentication status/logout flows.
+- Authenticated: candidate data and business workflows. Middleware resolves the bearer session and injects the matching per-user database.
+- Admin-only: user listing, role update, and account deletion, with a last-admin safeguard.
 
-- Stores profile settings.
-- Computes deterministic 0–100 profile-fit scores: skills (75 points), location (15), and posting recency (10).
-- Explains matches with matched/missing skills and location/recency signals.
-- Generates template proposal, LinkedIn, and email outreach.
-- Contains LinkedIn OAuth helper functions.
+Passwords are hashed; bearer tokens and recovery hashes are stored in SQLite. User business records are isolated by per-user database. SQLite files and stored provider configuration are not application-encrypted at rest.
 
-### `scraper/`
+## Recommendation algorithm
 
-- Source-specific public data collection and parsing.
-- Shared HTTP client and text/keyword helpers.
+The production `WeightedExplainableMatcher` returns a deterministic 0–100 profile-fit score and explanation. Skill overlap is canonicalized and can be full or partial; location/remote fit, configured employment/category preferences, and posting recency contribute. The weighting adjusts when profile factors are enabled. Experience/education are an opt-in experimental path, not part of normal production scoring. `KeywordBaselineMatcher` and `HybridSemanticMatcher` are comparison/evaluation implementations, not the production queue scorer.
 
-## 4. Frontend modules
+Scores are heuristics. The checked labelled fixture is synthetic and does not establish accuracy on real listings or hiring outcomes.
 
-- `App.tsx`: authentication gate, routes, session and toast providers.
-- `api.ts`: centralized fetch/auth and API methods.
-- `session.tsx`: username context.
-- `pages/`: dashboard, leads, applications, discovery, clients, settings, login, LinkedIn callback.
-- `components/`: layout and reusable UI.
-- `lib/`: formatting, assistant behavior, and shared frontend utilities.
+## External boundaries
 
-## 5. Current database model
+Automatic discovery is allowlisted to Indeed RSS, Remotive API, We Work Remotely RSS, and RemoteOK API. Other sources are not automatically fetched. The worker is enabled per account, observes the saved interval, and checks for due work on a 30-second loop. Listing freshness/verification labels describe stored metadata, not guaranteed live availability.
 
-Central database:
-
-- `users`: username, password hash, creation time.
-
-Per-user database:
-
-- `leads`
-- `clients`
-- `settings`
-- `applications`
-- `resumes`
-- `opportunity_metadata`
-- `opportunity_duplicates`
-
-Main lead fields include source, title, description, URL, budget, location, technologies, client name, status, score, queue state, notes, and posting/creation dates.
-
-Main application fields include status, application/reply/interview/offer/hire dates, company/contact, next-scheduled date, follow-up count, and notes.
-
-Profile data is stored as key/value settings rather than normalized profile entities.
-
-## 6. Revised target architecture
-
-```text
-Frontend
-  - Auth and profile
-  - Resume management
-  - Opportunity discovery
-  - Recommendation explanation
-  - Skill-gap view
-  - Application tracker
-  - Analytics
-  - Optional admin console
-
-Backend
-  - Auth and authorization
-  - Profile/resume service
-  - Resume parsing
-  - Opportunity import/source service
-  - Duplicate detection
-  - Freshness verification
-  - Matching engine
-  - Skill-gap engine
-  - Optional AI assistance
-  - Application tracking
-  - Analytics
-  - Admin operations
-
-SQLite
-  - users and roles
-  - candidate profiles
-  - resumes and resume skills
-  - skills
-  - opportunities
-  - sources
-  - opportunity skills
-  - recommendations
-  - duplicate relationships
-  - applications
-  - reminders/documents
-  - feedback
-```
-
-## 7. Recommended module boundaries
-
-### `auth`
-
-- Registration, login, logout, password recovery, sessions, roles.
-
-### `profiles`
-
-- Professional profile, education, experience, certifications, preferences.
-
-### `resumes`
-
-- Upload validation, secure storage, parsing, extraction review.
-
-### `opportunities`
-
-- Opportunity CRUD, source metadata, import, manual submission, filtering.
-
-### `matching`
-
-- Pure weighted matching engine plus optional semantic engine behind a shared interface.
-
-### `duplicates`
-
-- Normalization and similarity functions, candidate relationship records, review workflow.
-
-### `applications`
-
-- Status lifecycle, follow-ups, interview dates, documents, outcome.
-
-### `analytics`
-
-- Read-only aggregations over real application/opportunity data.
-
-### `admin`
-
-- Roles and user/source/opportunity management.
-
-## 8. Authentication and trust boundaries
-
-- Public: health and account login/registration only.
-- Protected: all candidate private data and operations.
-- Administrative: future role-gated routes.
-- User isolation: per-user SQLite database or a shared database with strict tenant and authorization constraints.
-- AI: optional, with candidate/opportunity data sent only with explicit configuration and no hidden fabricated profile fields.
-
-## 9. Matching engine design
-
-The current pure Rust keyword scorer accepts a candidate profile and opportunity. Its score is rebuilt from the inputs each time: up to 75 points for skill overlap, 15 for location, and 10 for posting within the last 14 days. Listing completeness and budget are not match factors. Skill matches use word boundaries, and future posting dates do not receive freshness points.
-
-The scorer and explanation currently return:
-
-- Numeric score.
-- Matched skills.
-- Missing skills.
-- Boolean location and recency matches.
-
-Partial-skill aliases, experience/education weighting, employment preferences, and curated recommendation evaluation remain future work. Keep keyword and semantic implementations behind a shared interface if semantic matching is later added.
-
-## 10. Legacy schema migration
-
-Existing databases drop the legacy `contracts` table when it is empty. If it contains records, startup stops and requires export/review rather than deleting them. The migration preserves leads, clients, applications, and other career data. It removes blockchain-oriented terms only from the untouched seeded default keyword string; customized search terms are retained.
-
+Application drafts are editable templates; users must review and submit externally themselves. No automatic application submission is implemented.

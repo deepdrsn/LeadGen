@@ -1,96 +1,38 @@
-# Deployment Guide
+# Deployment Readiness Assessment
 
-This project deploys to free hosting with Render and an optional custom domain. Everything here is
-driven from GitHub (`github.com/Pratikeeyyyy/Work`) and the Render dashboard — there is no need to
-run anything locally for the web app.
+## Current decision
 
-The repo ships an **automatic Render Blueprint** (`render.yaml`). Once you connect the GitHub repo
-to Render, it provisions both services for you. You only fill in a few environment variables by hand.
+**Not ready for public deployment.** The current repository includes a Render Blueprint, but it has not been deployed or verified. The application is suitable for a controlled local academic demonstration with synthetic accounts/data. Do not treat the presence of `render.yaml` as proof of deployment readiness.
 
----
+## Configuration review
 
-## 1. Deploy the web app (frontend + backend) to Render — free
+- **Backend binding:** `BIND` overrides `PORT`; otherwise the server uses `PORT`, then `0.0.0.0:8080`. Use `127.0.0.1` locally. Hosted service configuration must bind the host-provided port.
+- **CORS:** when `CORS_ORIGIN` is absent or blank, the backend allows any origin. Public configuration must provide the exact HTTPS frontend origin(s); never leave it blank.
+- **Frontend API URL:** `VITE_API_URL` is compiled into the static build. Vite's development proxy does not exist in the production bundle. A hosted frontend must be built with the correct API URL.
+- **Secrets:** the backend does not load `.env` files itself. Set environment variables in the process/host. Do not commit credentials. LinkedIn credentials saved through Settings live in user SQLite settings and are not application-encrypted.
+- **Authentication:** passwords are PBKDF2-HMAC-SHA256 hashed; bearer sessions persist in the central SQLite database with a seven-day expiry and renewal. Failed login/recovery attempts have account-scoped limits. There is no trusted proxy/IP-based throttling.
+- **First administrator:** first-account bootstrap grants admin privileges. Create/secure that account in a controlled setup before public exposure. `LEADGEN_ADMIN_USER` only promotes an existing account when no admin exists.
+- **API errors:** some SQLite errors are returned with internal database details. Sanitize client responses and retain appropriate server-side diagnostics before public use.
 
-Render free tier runs everything from a `blueprint` in `render.yaml`:
+## Render and persistence review
 
-- `leadgen-api` — the Rust/Axum backend, built with `backend/Dockerfile`, served as a web service.
-- `leadgen-web` — the React frontend, built with `npm run build`, served as a static site.
+`render.yaml` describes one Rust Docker web service and one Vite static site. It is configuration only; no service has been provisioned by this task.
 
-### Steps
+The backend stores the registry and hashed per-user databases in the directory containing `DATABASE_PATH`. The Blueprint's `/app/data` directory is ephemeral unless a persistent disk is attached. Without durable storage, restart/redeploy can erase the SQLite files. Provision and test a mounted disk before storing accounts or other data.
 
-1. Push this repo to GitHub (`git push origin main`) — already done.
-2. Sign up / log in at [render.com](https://render.com) with GitHub.
-3. Click **New → Blueprint** → connect the **Pratikeeyyyy/Work** repo.
-4. Render reads `render.yaml` and proposes the two services. Click **Apply** (free plan).
-5. After it provisions, open **leadgen-api** and **leadgen-web** in the dashboard.
+The database contains sensitive profile, resume, application, password-hash, session, recovery, and potentially OAuth data. SQLite WAL/SHM files must also remain on the same durable volume. Define encrypted-volume, access, backup, restore, retention, and incident-response policies. A single local SQLite file is not a horizontal multi-instance store. Multiple backend instances may also run duplicate background discovery workers.
 
-### Environment variables to set
+## Required work before a public deployment
 
-Fill these in the Render dashboard under each service's **Environment** tab, then **Deploy**:
+1. Restrict CORS and test the exact hosted origins; reject empty production configuration.
+2. Provide durable storage and rehearse backup/restore with copies; verify WAL/SHM handling.
+3. Sanitize internal errors and review logs for secrets or personal data.
+4. Review data-at-rest protection and retention for resume/profile/OAuth/recovery data.
+5. Add trusted proxy-aware/IP limits, secure first-admin bootstrap, and operational monitoring.
+6. Prevent duplicate scheduler work if more than one backend process can run.
+7. Verify provider terms, request behavior, rate limits, and error handling before enabling any live source.
+8. Perform staging/deployment, cross-browser, security, and load tests using synthetic accounts first.
 
-**leadgen-api**
-| Var | Value | Notes |
-|-----|-------|-------|
-| `CORS_ORIGIN` | `https://leadgen-web.onrender.com` | Comma-separated allowed frontend origin(s). |
-| `LINKEDIN_CLIENT_ID` | (id) | Optional — from your LinkedIn developer app (see `SETUP.md`). |
-| `LINKEDIN_CLIENT_SECRET` | (secret) | Optional — never commit this. |
-| `DATABASE_PATH` | `/app/data/leadgen.db` | Already defaulted in the Dockerfile. |
+## Academic local run
 
-**leadgen-web**
-| Var | Value | Notes |
-|-----|-------|-------|
-| `VITE_API_URL` | `https://leadgen-api.onrender.com` | API base URL baked into the frontend at build time. |
-
-> The exact backend URL shows in the dashboard (e.g. `https://leadgen-api.onrender.com`). Use that
-> for `VITE_API_URL` and `CORS_ORIGIN`.
-
-Your public app will be at `https://leadgen-web.onrender.com` (the exact subdomain shown in the
-dashboard).
-
-### Important: SQLite persistence on free tier
-
-Render free web services have an **ephemeral filesystem** — the SQLite database resets every time
-the service restarts or redeploys. That's fine for iterating and testing (your config comes back
-via the blueprint), but not for production data.
-
-To keep data across deploys you have two options (both invoiced by Render, not truly free):
-- Attach a **Render Disk** to `leadgen-api` mounted at `/app/data` (small disks are cheap), or
-- Run on a paid plan, or
-- Move storage to a managed Postgres later (a bigger refactor).
-
----
-
-## 2. Free custom domain
-
-Options, cheapest first. The app itself doesn't care — both services are served over HTTPS, so any
-of these work.
-
-1. **Free subdomain (already have one)** — `leadgen-web.onrender.com` is free and needs zero setup.
-2. **Free domain from a provider** — e.g. get a free domain (like a `.pp.ua` / `.com.np` / `.tk`)
-   and add it as a custom domain in Render:
-   - **leadgen-web** (static site): Settings → **Static Site → Custom Domains** → add domain →
-     point a `CNAME` (or Render's `_render` TXT for the apex) at `leadgen-web.onrender.com`.
-   - **leadgen-api** (web service): same, CNAME to `leadgen-api.onrender.com`, and append the domain
-     to `CORS_ORIGIN` on the API side.
-3. **Free SSL** — Render issues Let's Encrypt certs automatically for custom domains.
-
-If you don't want to buy a domain, staying on the default `*.onrender.com` subdomains is the simplest
-and fully free path.
-
----
-
-## What the app does on a real deployment
-
-With the frontend and API live, the full job-hunt pipeline works over the internet:
-
-- **Scrape / import**: Indeed RSS (reliable) + manual Import-URL for Upwork/Fiverr/others.
-- **Score**: fill your profile in Settings → run Rescore — leads ranked 0–100 by fit.
-- **Outreach**: auto-drafted proposal / LinkedIn message / email per lead.
-- **Applications**: track saved → applied → … → hired with follow-ups.
----
-
-## Verify after deploy
-
-- `https://<api>.onrender.com/health` → should return OK.
-- `GET https://<api>.onrender.com/stats` → JSON stats.
-- Open the frontend, add a lead, run a scrape, check the Applications page.
+Use the isolated temporary-database commands in [SETUP.md](SETUP.md). No deployment, commit, push, or migration is part of the Milestone 5 work.

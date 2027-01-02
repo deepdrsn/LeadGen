@@ -181,17 +181,7 @@ export default function Clients() {
         initial={editClient ? toNewClient(editClient) : emptyClient}
         mode={editClient ? editClient : null}
         onClose={() => setEditClient(null)}
-        onSaved={(client) => {
-          void (async () => {
-            if (editClient) {
-              try {
-                await api.updateClient({ ...editClient, ...client });
-                notify("Client updated");
-              } catch (e) {
-                notify(e instanceof Error ? e.message : "Update failed", "error");
-              }
-            }
-          })();
+        onSaved={() => {
           setEditClient(null);
           void load(statusFilter);
         }}
@@ -243,6 +233,7 @@ function ClientFormModal({
     setForm((f) => ({ ...f, [key]: value }));
 
   const submit = async () => {
+    if (saving) return;
     if (!form.name.trim()) {
       notify("Name is required", "error");
       return;
@@ -252,9 +243,11 @@ function ClientFormModal({
       if (mode) {
         await api.updateClient({ ...mode, ...form });
         onSaved({ ...form });
+        notify("Client updated");
       } else {
         await api.addClient({ ...form });
         onSaved({ ...form });
+        notify("Client added");
       }
     } catch (e) {
       notify(e instanceof Error ? e.message : "Failed to save client", "error");

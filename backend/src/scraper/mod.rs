@@ -1,13 +1,13 @@
-pub mod indeed;
-pub mod remotive;
-pub mod remoteok;
-pub mod weworkremotely;
-#[cfg(test)]
-mod freelancer;
 #[cfg(test)]
 mod fiverr;
 #[cfg(test)]
+mod freelancer;
+pub mod indeed;
+pub mod remoteok;
+pub mod remotive;
+#[cfg(test)]
 mod upwork;
+pub mod weworkremotely;
 
 use crate::db::Db;
 use crate::hunt;
@@ -30,11 +30,24 @@ pub fn is_automated_source_allowed(source: &str) -> bool {
     AUTOMATED_SOURCES.contains(&source.as_str())
         || matches!(
             source.as_str(),
-            "indeed.com"
-                | "remotive.com"
-                | "weworkremotely.com"
-                | "remoteok.com"
+            "indeed.com" | "remotive.com" | "weworkremotely.com" | "remoteok.com"
         )
+}
+
+pub fn configured_automated_sources(raw: Option<&str>) -> Vec<String> {
+    let configured = raw.unwrap_or("indeed,remotive,weworkremotely,remoteok");
+    let mut sources = Vec::new();
+    for source in configured
+        .split(',')
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .filter(|source| is_automated_source_allowed(source))
+    {
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+    }
+    sources
 }
 
 /// Singleton HTTP client reused across all scrape requests. Connection pooling,
@@ -100,7 +113,9 @@ pub async fn run_scrape(
         .filter(|source| !source.is_empty() && seen_sources.insert(source.clone()))
         .collect();
     // Indeed uses a plain `q` keyword query plus an optional `l` location.
-    let location = db.get_setting("location").filter(|value| !value.trim().is_empty());
+    let location = db
+        .get_setting("location")
+        .filter(|value| !value.trim().is_empty());
     // Profile fit drives the auto-queue: any freshly discovered lead that scores
     // at/above the threshold is marked `queued` for the Discover page.
     let profile = hunt::Profile::from_db(&db);
@@ -109,17 +124,10 @@ pub async fn run_scrape(
     // Fetch each enabled source concurrently (the per-keyword politeness sleep
     // lives inside each source's own loop). DB writes happen only after all
     // fetches complete, so the shared connection is never held across an await.
-    let batches = sources
-        .iter()
-        .map(|s| {
-            let source = s.clone();
-            fetch_source(
-                source,
-                keywords.clone(),
-                location.clone(),
-                max_per_run,
-            )
-        });
+    let batches = sources.iter().map(|s| {
+        let source = s.clone();
+        fetch_source(source, keywords.clone(), location.clone(), max_per_run)
+    });
 
     // Bound the whole run so a blocked source can never hang the request.
     let batches = match tokio::time::timeout(Duration::from_secs(150), join_all(batches)).await {
@@ -146,7 +154,10 @@ pub async fn run_scrape(
         for mut lead in leads.into_iter().take(remaining) {
             remaining = remaining.saturating_sub(1);
             if let Err(error) = hunt::normalize_new_lead(&mut lead) {
-                errors.push(format!("[{}] skipped invalid listing: {}", lead.source, error));
+                errors.push(format!(
+                    "[{}] skipped invalid listing: {}",
+                    lead.source, error
+                ));
                 continue;
             }
             match db.insert_lead(&lead) {
@@ -163,7 +174,10 @@ pub async fn run_scrape(
     }
 
     if let Err(error) = hunt::rescore_leads(&db, &profile, queue_threshold) {
-        errors.push(format!("could not refresh recommendation scores: {}", error));
+        errors.push(format!(
+            "could not refresh recommendation scores: {}",
+            error
+        ));
     }
 
     ScrapeResponse {
@@ -271,7 +285,7 @@ pub(crate) fn matches_keyword(lead: &NewLead, keyword: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_automated_source_allowed;
+    use super::{configured_automated_sources, is_automated_source_allowed};
 
     #[test]
     fn only_public_feed_and_api_sources_are_enabled_for_automatic_discovery() {
@@ -281,5 +295,18 @@ mod tests {
         for source in ["upwork", "fiverr", "freelancer", "linkedin", "facebook"] {
             assert!(!is_automated_source_allowed(source));
         }
+    }
+
+    #[test]
+    fn configured_automatic_sources_respect_user_selection_and_allowlist() {
+        assert_eq!(
+            configured_automated_sources(Some("remotive,unknown,remoteok,remotive")),
+            vec!["remotive", "remoteok"]
+        );
+        assert!(configured_automated_sources(Some("")).is_empty());
+        assert_eq!(
+            configured_automated_sources(None),
+            vec!["indeed", "remotive", "weworkremotely", "remoteok"]
+        );
     }
 }

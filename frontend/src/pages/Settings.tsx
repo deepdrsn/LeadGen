@@ -736,7 +736,7 @@ export default function Settings() {
         <div className="rounded-xl bg-white border border-slate-200 p-6">
           <h2 className="mb-2 font-semibold text-slate-900">Auto-Discovery &amp; Queue Threshold</h2>
           <p className="text-sm text-slate-500 mb-4">
-            Poll enabled public feeds and APIs, rescore opportunities against your profile, and queue high-fit matches.
+            Poll only the automated sources selected above, at the interval below. The worker checks settings every 30 seconds; first discovery starts within 30 seconds after enabling. Manual-only sources are not scraped automatically.
           </p>
           <div className="grid gap-4 sm:grid-cols-3">
             <label className="flex items-center gap-2 text-sm text-slate-700">
@@ -756,6 +756,7 @@ export default function Settings() {
                 id="auto-interval"
                 type="number"
                 min={10}
+                step={1}
                 value={autoInterval}
                 onChange={(e) => setAutoInterval(Number(e.target.value) || 10)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
@@ -770,6 +771,7 @@ export default function Settings() {
                 type="number"
                 min={0}
                 max={100}
+                step={1}
                 value={autoThreshold}
                 onChange={(e) => setAutoThreshold(Number(e.target.value) || 0)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"

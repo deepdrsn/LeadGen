@@ -1,47 +1,27 @@
 # LeadGen Frontend
 
-React dashboard for discovering opportunities, managing leads and clients, and tracking applications.
+React 18 and TypeScript user interface built with Vite and Tailwind CSS.
 
-## Stack
+## Local development
 
-- **React 18** + **TypeScript** (strict)
-- **Vite 6**
-- **Tailwind CSS v4**
-- **react-router-dom** v6
-
-## Run
-
-```bash
-npm install
-npm run dev      # http://localhost:5173, proxies API to :8080
-```
-
-## Scripts
-
-| Script | Description |
-|--------|-------------|
-| `npm run dev` | Dev server with API proxy |
-| `npm run build` | Typecheck + production build |
-| `npm run typecheck` | TypeScript only |
-| `npm run test` | Run unit/component tests (Vitest) |
-| `npm run test:watch` | Run tests in watch mode |
-| `npm run preview` | Preview production build |
-
-## Environment
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `VITE_API_URL` | `""` (proxy) | Backend base URL |
+Follow the root [SETUP.md](../SETUP.md) to start Vite with a backend proxy and a disposable SQLite database. Vite listens on `127.0.0.1:5173`; `VITE_API_PROXY_TARGET` can override its development proxy target. `VITE_API_URL` sets the API base URL and is compiled into the frontend build.
 
 ## Pages
 
-- **Dashboard** — stats cards, charts, scrape trigger
-- **Leads** — pipeline table with filters, notes, convert-to-client
-- **Discover** — opportunity queue and tailored application kits
-- **Applications** — application status and follow-up tracking
-- **Clients** — client CRM table
-- **Settings** — scrape keywords + enabled sources
+- Login, registration, and password recovery.
+- Dashboard and Discover opportunities.
+- Leads, clients, and lead conversion.
+- Applications and follow-ups.
+- Profile, resume review, preferences, and account recovery settings.
+- Administrator user and role management.
 
-## Key files
+Application drafts are editable templates. The user reviews and submits through the original listing; the frontend does not submit applications externally.
 
-- `src/api.ts` — typed REST client
+## Commands
+
+```powershell
+npm.cmd ci
+npm.cmd test
+npm.cmd run build
+npm.cmd run dev
+```

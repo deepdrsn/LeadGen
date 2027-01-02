@@ -1,5 +1,29 @@
 import { describe, it, expect } from "vitest";
-import { joinTags, timeAgo } from "../lib/format";
+import { formatBudget, joinTags, timeAgo } from "../lib/format";
+
+describe("formatBudget", () => {
+  it("preserves an explicit currency code instead of prefixing the default", () => {
+    expect(formatBudget("NPR 1000", "USD")).toBe("NPR 1000");
+  });
+
+  it("preserves explicit currency symbols and ranges", () => {
+    expect(formatBudget("$900 - $1200", "NPR")).toBe("$900 - $1200");
+  });
+
+  it("formats bare amounts with their currency", () => {
+    expect(formatBudget("1000", "NPR")).toBe("NPR 1000");
+    expect(formatBudget("1000", "USD")).toBe("$1000");
+  });
+
+  it("uses a readable code for currencies without a configured symbol", () => {
+    expect(formatBudget("500", "CAD")).toBe("CAD 500");
+  });
+
+  it("returns null for empty budget values", () => {
+    expect(formatBudget("   ", "USD")).toBeNull();
+    expect(formatBudget(null, "USD")).toBeNull();
+  });
+});
 
 describe("joinTags", () => {
   it("splits and trims comma-separated tags", () => {

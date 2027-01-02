@@ -9,6 +9,7 @@ vi.mock("../api", () => ({
   api: {
     login: vi.fn().mockResolvedValue({ token: "t", username: "alice" }),
     register: vi.fn().mockResolvedValue({ token: "t", username: "alice" }),
+    recoverPassword: vi.fn().mockResolvedValue({ token: "recovered", username: "alice" }),
   },
   auth: {
     getToken: vi.fn(),
@@ -144,5 +145,26 @@ describe("Login form validation", () => {
     await user.click(screen.getByRole("button", { name: /create account/i }));
     expect(await screen.findByText("Please check the box to continue.")).toBeInTheDocument();
     expect(api.register).not.toHaveBeenCalled();
+  });
+
+  it("validates and submits single-use password recovery", async () => {
+    const user = userEvent.setup();
+    const onSuccess = vi.fn();
+    renderLogin(onSuccess);
+    await user.click(screen.getByRole("button", { name: /forgot your password/i }));
+    await user.type(screen.getByLabelText(/^username$/i), "alice");
+    await user.type(screen.getByLabelText(/single-use recovery key/i), "one-time-key");
+    await user.type(screen.getByLabelText(/^new password$/i), "newpassword");
+    await user.type(screen.getByLabelText(/confirm new password/i), "different");
+    await user.click(screen.getByRole("button", { name: /reset password/i }));
+    expect(await screen.findByText("Passwords do not match")).toBeInTheDocument();
+    expect(api.recoverPassword).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText(/confirm new password/i));
+    await user.type(screen.getByLabelText(/confirm new password/i), "newpassword");
+    await user.click(screen.getByRole("button", { name: /reset password/i }));
+    expect(api.recoverPassword).toHaveBeenCalledWith("alice", "one-time-key", "newpassword");
+    expect(auth.setToken).toHaveBeenCalledWith("recovered");
+    expect(onSuccess).toHaveBeenCalledWith("alice");
   });
 });

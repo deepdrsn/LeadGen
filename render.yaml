@@ -18,7 +18,7 @@ services:
         value: 0.0.0.0:8080
       - key: DATABASE_PATH
         value: /app/data/leadgen.db
-      # Comma-separated allowed CORS origins (your frontend URL). Leave empty to allow any.
+      # Required for hosted use: set the exact frontend origin(s); blank means any origin.
       - key: CORS_ORIGIN
         sync: false
       # Optional: LinkedIn OAuth app (see SETUP.md). Client secret stays in Render's dashboard.

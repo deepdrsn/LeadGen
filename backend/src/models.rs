@@ -265,6 +265,7 @@ pub struct OpportunityMetadata {
     pub original_source_url: Option<String>,
     pub duplicate_of: Option<i64>,
     pub review_status: String,
+    pub availability_override: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

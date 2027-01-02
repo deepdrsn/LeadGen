@@ -147,8 +147,10 @@ export default function Admin() {
         }
       >
         <p>
-          Delete {pendingDelete?.username}'s account and personal database? This cannot be undone.
-          If their data is active, the server will reject deletion and you can retry.
+          Remove {pendingDelete?.username}'s account and access? Their personal database files will be
+          archived in the local deleted-user-data folder and will not be reused if the username is
+          registered again. The archive is retained and is not automatically purged. Deletion waits for
+          in-flight work to finish.
         </p>
       </Modal>
     </>

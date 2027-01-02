@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import Modal from "./Modal";
 import UiModal from "./ui/Modal";
 
@@ -29,5 +29,23 @@ describe("Modal input focus", () => {
 
     expect(nameInput).toHaveValue("Pratik");
     expect(nameInput).toHaveFocus();
+  });
+
+  it("portals the dialog outside page stacking contexts and exposes its close control", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const { container } = render(
+      <div className="app-main">
+        <div className="app-content">
+          <Modal open title="Review resume" onClose={onClose}>
+            Resume details
+          </Modal>
+        </div>
+      </div>,
+    );
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close dialog" }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

@@ -27,6 +27,30 @@ export function formatDate(value?: string | null): string {
     : "—";
 }
 
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  INR: "₹",
+  JPY: "¥",
+};
+
+const CURRENCY_CODES =
+  /\b(?:AED|AUD|BDT|CAD|CHF|CNY|EUR|GBP|HKD|IDR|INR|JPY|KRW|LKR|MYR|NPR|NZD|PHP|PKR|SAR|SGD|THB|USD|ZAR)\b/i;
+
+export function formatBudget(
+  budget?: string | null,
+  currency?: string | null,
+): string | null {
+  const amount = budget?.trim();
+  if (!amount) return null;
+  if (/[$€£¥₹]/.test(amount) || CURRENCY_CODES.test(amount)) return amount;
+
+  const code = currency?.trim().toUpperCase() || "USD";
+  const symbol = CURRENCY_SYMBOLS[code];
+  return symbol ? `${symbol}${amount}` : `${code} ${amount}`;
+}
+
 export function joinTags(value: string | null | undefined): string[] {
   if (!value) return [];
   return value

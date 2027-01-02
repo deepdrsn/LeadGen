@@ -1,16 +1,16 @@
 use crate::db::Db;
-use crate::matching::{self, OpportunityMatcher, WeightedExplainableMatcher};
 pub use crate::matching::MatchExplanation;
+use crate::matching::{self, OpportunityMatcher, WeightedExplainableMatcher};
 use crate::models::{Lead, NewLead, OpportunityMetadata};
+use quick_xml::events::Event;
+use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::OnceLock;
 use std::io::{Cursor, Read};
+use std::sync::OnceLock;
 use zip::ZipArchive;
-use quick_xml::Reader;
-use quick_xml::events::Event;
 
-// 
+//
 // User profile (used for scoring + outreach personalisation)
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,13 +57,30 @@ fn split_csv(raw: Option<String>) -> Vec<String> {
 impl Profile {
     pub fn from_db(db: &Db) -> Self {
         static KEYS: &[&str] = &[
-            "profile.name", "profile.title", "profile.email", "profile.location",
-            "profile.rate", "profile.skills", "profile.experience", "profile.availability",
-            "profile.bio", "profile.portfolio", "profile.linkedin", "profile.github",
-            "profile.upwork", "profile.fiverr", "profile.freelancer", "profile.twitter",
-            "profile.website", "profile.education", "profile.certifications",
-            "profile.preferred_categories", "profile.preferred_employment_types",
-            "profile.preferred_locations", "profile.remote_preference", "profile.entry_level_ok",
+            "profile.name",
+            "profile.title",
+            "profile.email",
+            "profile.location",
+            "profile.rate",
+            "profile.skills",
+            "profile.experience",
+            "profile.availability",
+            "profile.bio",
+            "profile.portfolio",
+            "profile.linkedin",
+            "profile.github",
+            "profile.upwork",
+            "profile.fiverr",
+            "profile.freelancer",
+            "profile.twitter",
+            "profile.website",
+            "profile.education",
+            "profile.certifications",
+            "profile.preferred_categories",
+            "profile.preferred_employment_types",
+            "profile.preferred_locations",
+            "profile.remote_preference",
+            "profile.entry_level_ok",
         ];
         let map = db.get_settings_batch(KEYS);
         let val = |key: &str| -> Option<String> {
@@ -115,23 +132,38 @@ impl Profile {
             ("profile.location", self.location.as_deref().unwrap_or("")),
             ("profile.rate", self.rate.as_deref().unwrap_or("")),
             ("profile.skills", &skills),
-            ("profile.experience", self.experience.as_deref().unwrap_or("")),
-            ("profile.availability", self.availability.as_deref().unwrap_or("")),
+            (
+                "profile.experience",
+                self.experience.as_deref().unwrap_or(""),
+            ),
+            (
+                "profile.availability",
+                self.availability.as_deref().unwrap_or(""),
+            ),
             ("profile.bio", self.bio.as_deref().unwrap_or("")),
             ("profile.portfolio", self.portfolio.as_deref().unwrap_or("")),
             ("profile.linkedin", self.linkedin.as_deref().unwrap_or("")),
             ("profile.github", self.github.as_deref().unwrap_or("")),
             ("profile.upwork", self.upwork.as_deref().unwrap_or("")),
             ("profile.fiverr", self.fiverr.as_deref().unwrap_or("")),
-            ("profile.freelancer", self.freelancer.as_deref().unwrap_or("")),
+            (
+                "profile.freelancer",
+                self.freelancer.as_deref().unwrap_or(""),
+            ),
             ("profile.twitter", self.twitter.as_deref().unwrap_or("")),
             ("profile.website", self.website.as_deref().unwrap_or("")),
             ("profile.education", self.education.as_deref().unwrap_or("")),
-            ("profile.certifications", self.certifications.as_deref().unwrap_or("")),
+            (
+                "profile.certifications",
+                self.certifications.as_deref().unwrap_or(""),
+            ),
             ("profile.preferred_categories", &categories),
             ("profile.preferred_employment_types", &emp_types),
             ("profile.preferred_locations", &pref_locs),
-            ("profile.remote_preference", self.remote_preference.as_deref().unwrap_or("")),
+            (
+                "profile.remote_preference",
+                self.remote_preference.as_deref().unwrap_or(""),
+            ),
             ("profile.entry_level_ok", entry_ok),
         ];
         db.set_settings_batch(&entries)
@@ -180,18 +212,14 @@ pub struct OutreachDraft {
 /// Generate a personalised outreach draft for a lead. Template-based so it runs
 /// offline (no LLM key needed) but still pulls from the user's profile.
 pub fn generate_outreach(lead: &Lead, profile: &Profile) -> Vec<OutreachDraft> {
-    let name = profile.name.as_deref().unwrap_or("").to_string();
-    let title = profile.title.as_deref().unwrap_or("freelance developer").to_string();
-    let email = profile.email.clone().unwrap_or_default();
-    let skills = if profile.skills.is_empty() {
-        "my skills".to_string()
-    } else {
-        profile.skills.join(", ")
-    };
-    let rate = profile.rate.clone().unwrap_or_default();
-    let portfolio = profile.portfolio.as_deref().unwrap_or("available on request").to_string();
-    let experience = profile.experience.as_deref().unwrap_or("years of").to_string();
-    let linkedin = profile.linkedin.as_deref().unwrap_or("available on request").to_string();
+    let name = profile.name.as_deref().unwrap_or("").trim();
+    let title = profile.title.as_deref().unwrap_or("").trim();
+    let skills = profile.skills.join(", ");
+    let experience = profile.experience.as_deref().unwrap_or("").trim();
+    let education = profile.education.as_deref().unwrap_or("").trim();
+    let portfolio = profile.portfolio.as_deref().unwrap_or("").trim();
+    let linkedin = profile.linkedin.as_deref().unwrap_or("").trim();
+    let email = profile.email.as_deref().unwrap_or("").trim();
     let client = lead
         .client_name
         .as_deref()
@@ -199,56 +227,69 @@ pub fn generate_outreach(lead: &Lead, profile: &Profile) -> Vec<OutreachDraft> {
         .map(str::to_string)
         .unwrap_or_else(|| "Hiring team".to_string());
     let job = &lead.title;
-    let budget_line = if let Some(b) = &lead.budget {
-        if !b.trim().is_empty() {
-            format!(" I see the posted budget is {}, and I can work within that.", b)
-        } else {
-            rate_hint(&rate)
-        }
+    let mut profile_facts = Vec::new();
+    if !title.is_empty() {
+        profile_facts.push(format!("My listed title is {title}."));
+    }
+    if !skills.is_empty() {
+        profile_facts.push(format!("My listed skills include {skills}."));
+    }
+    if !experience.is_empty() {
+        profile_facts.push(format!("My profile lists this experience: {experience}."));
+    }
+    if !education.is_empty() {
+        profile_facts.push(format!("My profile lists this education: {education}."));
+    }
+    let profile_facts = profile_facts.join(" ");
+    let signoff = if name.is_empty() {
+        String::new()
     } else {
-        rate_hint(&rate)
+        format!("\n{name}")
     };
+    let contact_lines = [
+        (!email.is_empty()).then(|| format!("Email: {email}")),
+        (!portfolio.is_empty()).then(|| format!("Portfolio: {portfolio}")),
+        (!linkedin.is_empty()).then(|| format!("LinkedIn: {linkedin}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n");
+    let budget_note = lead
+        .budget
+        .as_deref()
+        .filter(|budget| !budget.trim().is_empty())
+        .map(|budget| format!("The listing shows a budget of {}.", budget.trim()))
+        .unwrap_or_default();
 
     // 1) Freelance proposal (Upwork/Fiverr style)
     let proposal = format!(
-        "Hi {client},\n\nI'm {name}, a {title} with experience in {skills}. I read your posting for \"{job}\" and it is a strong match for what I do best.{budget_line}\n\nHere is how I'd approach it:\n- A clear plan and timeline up front\n- Open communication and regular progress updates\n- A focus on clean, maintainable, on-time delivery\n\nI'd love to jump on a quick call to confirm the scope. My portfolio: {portfolio}. Looking forward to working with you!\n\nBest regards,\n{name}",
+        "Hi {client},\n\nI'm interested in your \"{job}\" opportunity. {profile_facts} {budget_note}\n\nIf selected, I would first confirm the scope, milestones, and communication plan with you. I would be glad to discuss whether my background fits what you need.\n\n{contact_lines}\n\nBest regards,{signoff}",
     );
 
     // 2) LinkedIn message (short)
     let linkedin_message = format!(
-        "Hi {client},\n\nI'm {name}, a {title}. I noticed you're hiring for \"{job}\" and wanted to introduce myself — my {skills} background looks like a good fit. Would you be open to a quick chat this week?\n\nBest,\n{name}"
+        "Hi {client},\n\nI noticed the \"{job}\" opportunity and wanted to introduce myself. {profile_facts} Would you be open to a brief conversation about the role?\n\nBest,{signoff}"
     );
 
     // 3) Email (used in applications / direct outreach)
-    let subject = format!("Application: {} — {}", job, title);
+    let subject = format!("Application: {job}");
     let email_body = format!(
-        "Dear {client},\n\nI'm applying for the {job} role. I am a {title} with {experience} working on {skills}.{budget_line}\n\nI would be glad to share samples of relevant work and to walk through how I'd add value from day one.\n\nHere is how to reach me:\n- Email: {email}\n- Portfolio: {portfolio}\n- LinkedIn: {linkedin}\n\nThank you for your time and consideration.\n\nBest regards,\n{name}",
+        "Dear {client},\n\nI am writing about the {job} opportunity. {profile_facts} {budget_note}\n\nI would be glad to discuss the role and share relevant details from my background.\n\n{contact_lines}\n\nThank you for your time and consideration.\n\nBest regards,{signoff}",
     );
 
     // 4) Cover letter (grounded strictly in actual profile + matched opportunity skills)
-    let exp_note = profile
-        .experience
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| format!("My background includes {s}. "))
-        .unwrap_or_default();
-    let edu_note = profile
-        .education
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| format!("Academically, I hold credentials in {s}. "))
-        .unwrap_or_default();
     let match_info = explain_match(lead, profile);
     let matched_line = if !match_info.matched_skills.is_empty() {
         format!(
-            "Specifically, my hands-on experience with {} directly aligns with your requirements.",
+            "The skills listed in my profile that also appear in the opportunity are: {}.",
             match_info.matched_skills.join(", ")
         )
     } else {
-        format!("My core skills include {skills}.")
+        String::new()
     };
     let cover_letter = format!(
-        "Dear {client},\n\nI am writing to express my interest in the {job} opportunity. As a {title}, {matched_line}\n\n{exp_note}{edu_note}I am committed to writing clean, reliable work and collaborating transparently with your team.\n\nPortfolio: {portfolio}\nLinkedIn: {linkedin}\nEmail: {email}\n\nThank you for considering my application.\n\nSincerely,\n{name}"
+        "Dear {client},\n\nI am writing to express my interest in the {job} opportunity. {profile_facts} {matched_line} {budget_note}\n\nI would welcome a conversation about the role and how my listed background may fit.\n\n{contact_lines}\n\nThank you for considering my application.\n\nSincerely,{signoff}"
     );
 
     vec![
@@ -301,7 +342,10 @@ pub fn generate_resume_suggestions(lead: &Lead, profile: &Profile) -> Vec<String
     if profile.portfolio.as_deref().unwrap_or("").trim().is_empty()
         && profile.github.as_deref().unwrap_or("").trim().is_empty()
     {
-        suggestions.push("Add a GitHub or portfolio link to your profile so reviewers can verify your projects.".into());
+        suggestions.push(
+            "Add a GitHub or portfolio link to your profile so reviewers can verify your projects."
+                .into(),
+        );
     }
     if profile.education.as_deref().unwrap_or("").trim().is_empty() {
         suggestions.push("Add your education details in Settings so entry-level and degree-preferred roles score accurately.".into());
@@ -387,15 +431,11 @@ pub async fn generate_ai_assisted_draft(
     }
 }
 
-fn rate_hint(rate: &str) -> String {
-    if rate.is_empty() {
-        String::new()
-    } else {
-        format!(" My usual rate is {} and I am happy to align it with your budget.", rate)
-    }
-}
-
-pub fn extract_resume_text(mime_type: &str, filename: &str, content: &[u8]) -> Result<String, String> {
+pub fn extract_resume_text(
+    mime_type: &str,
+    filename: &str,
+    content: &[u8],
+) -> Result<String, String> {
     let kind = mime_type.to_lowercase();
     if kind.contains("pdf") || filename.to_lowercase().ends_with(".pdf") {
         pdf_extract::extract_text_from_mem(content)
@@ -454,9 +494,7 @@ fn extract_docx_text(content: &[u8]) -> Result<String, String> {
                     text.push_str(value.as_ref());
                 }
             }
-            Ok(Event::End(event))
-                if event.name().as_ref() == b"w:p" =>
-            {
+            Ok(Event::End(event)) if event.name().as_ref() == b"w:p" => {
                 text.push('\n');
             }
             Ok(Event::Eof) => break,
@@ -474,18 +512,67 @@ fn extract_docx_text(content: &[u8]) -> Result<String, String> {
 pub fn structure_resume_text(text: &str) -> serde_json::Value {
     let normalized = text.to_lowercase();
     let known_skills = [
-        "python", "java", "javascript", "typescript", "react", "next.js", "angular", "vue",
-        "tailwind", "node.js", "express", "rust", "golang", "go", "sql", "sqlite", "mysql",
-        "postgresql", "mongodb", "redis", "docker", "kubernetes", "aws", "azure", "gcp",
-        "git", "linux", "html", "css", "django", "flask", "fastapi", "spring", "laravel",
-        "rest api", "graphql", "machine learning", "data analysis", "pandas", "excel",
-        "power bi", "tableau", "flutter", "dart", "react native", "figma", "photoshop",
-        "c++", "c#", "php", "ruby", "wordpress", "ci/cd", "microservices",
+        "python",
+        "java",
+        "javascript",
+        "typescript",
+        "react",
+        "next.js",
+        "angular",
+        "vue",
+        "tailwind",
+        "node.js",
+        "express",
+        "rust",
+        "golang",
+        "go",
+        "sql",
+        "sqlite",
+        "mysql",
+        "postgresql",
+        "mongodb",
+        "redis",
+        "docker",
+        "kubernetes",
+        "aws",
+        "azure",
+        "gcp",
+        "git",
+        "linux",
+        "html",
+        "css",
+        "django",
+        "flask",
+        "fastapi",
+        "spring",
+        "laravel",
+        "rest api",
+        "graphql",
+        "machine learning",
+        "data analysis",
+        "pandas",
+        "excel",
+        "power bi",
+        "tableau",
+        "flutter",
+        "dart",
+        "react native",
+        "figma",
+        "photoshop",
+        "c++",
+        "c#",
+        "php",
+        "ruby",
+        "wordpress",
+        "ci/cd",
+        "microservices",
     ];
     let mut skills = Vec::new();
     for skill in known_skills {
         if contains_skill(&normalized, skill)
-            && !skills.iter().any(|v: &String| v.eq_ignore_ascii_case(skill))
+            && !skills
+                .iter()
+                .any(|v: &String| v.eq_ignore_ascii_case(skill))
         {
             skills.push(skill.to_string());
         }
@@ -596,8 +683,7 @@ pub fn opportunity_duplicate_score(a: &Lead, b: &Lead) -> f64 {
         description_a.intersection(&description_b).count() as f64
             / description_a.union(&description_b).count().max(1) as f64
     };
-    let same_url = !a.url.is_empty()
-        && a.url.eq_ignore_ascii_case(&b.url);
+    let same_url = !a.url.is_empty() && a.url.eq_ignore_ascii_case(&b.url);
     let same_company = match (&a.client_name, &b.client_name) {
         (Some(a), Some(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
         _ => false,
@@ -631,12 +717,7 @@ pub fn explain_match_with_context(
 /// Returns the LinkedIn OAuth "Log in with LinkedIn" authorization URL.
 /// The user completes this in their browser; LinkedIn redirects back with a
 /// `code` that we exchange for an access token (see `exchange_linkedin_code`).
-pub fn linkedin_auth_url(
-    client_id: &str,
-    redirect_uri: &str,
-    state: &str,
-    scope: &str,
-) -> String {
+pub fn linkedin_auth_url(client_id: &str, redirect_uri: &str, state: &str, scope: &str) -> String {
     let redirect = urlencoding::encode(redirect_uri).into_owned();
     let state_enc = urlencoding::encode(state).into_owned();
     // LinkedIn uses space-separated scopes; urlencoding turns spaces into %20,
@@ -678,10 +759,7 @@ pub async fn exchange_linkedin_code(
         .await
         .map_err(|e| format!("request failed: {}", e))?;
     let status = resp.status();
-    let body: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("bad json: {}", e))?;
+    let body: serde_json::Value = resp.json().await.map_err(|e| format!("bad json: {}", e))?;
     if !status.is_success() {
         return Err(format!("linkedin token error {}: {}", status, body));
     }
@@ -698,10 +776,7 @@ pub async fn linkedin_me(token: &str) -> Result<serde_json::Value, String> {
         .await
         .map_err(|e| format!("request failed: {}", e))?;
     let status = resp.status();
-    let body: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("bad json: {}", e))?;
+    let body: serde_json::Value = resp.json().await.map_err(|e| format!("bad json: {}", e))?;
     if !status.is_success() {
         return Err(format!("userinfo error {}: {}", status, body));
     }
@@ -724,10 +799,7 @@ pub async fn connect_linkedin(
         .and_then(|t| t.as_str())
         .ok_or_else(|| "no access_token in response".to_string())?
         .to_string();
-    let expires = body
-        .get("expires_in")
-        .and_then(|e| e.as_i64())
-        .unwrap_or(0);
+    let expires = body.get("expires_in").and_then(|e| e.as_i64()).unwrap_or(0);
     db.set_setting("linkedin.access_token", &token)
         .map_err(|e| format!("db: {}", e))?;
     db.set_setting("linkedin.expires_at", &format!("{}", expires))
@@ -754,7 +826,9 @@ pub fn normalize_opportunity_url(raw: &str) -> Result<String, String> {
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err("opportunity URL must be an http or https address without embedded credentials".into());
+        return Err(
+            "opportunity URL must be an http or https address without embedded credentials".into(),
+        );
     }
     url.set_fragment(None);
     let query: Vec<(String, String)> = url
@@ -841,11 +915,9 @@ pub fn opportunity_availability_status(
         return "expired";
     }
     if let Some(expiry) = expiry_date.filter(|value| !value.trim().is_empty()) {
-        let expiry_day = NaiveDate::parse_from_str(expiry, "%Y-%m-%d")
-            .or_else(|_| {
-                chrono::DateTime::parse_from_rfc3339(expiry)
-                    .map(|date| date.date_naive())
-            });
+        let expiry_day = NaiveDate::parse_from_str(expiry, "%Y-%m-%d").or_else(|_| {
+            chrono::DateTime::parse_from_rfc3339(expiry).map(|date| date.date_naive())
+        });
         match expiry_day {
             Ok(day) if day <= now.date() => return "expired",
             Ok(_) => {}
@@ -860,9 +932,7 @@ pub fn opportunity_availability_status(
             .map(|date| date.naive_utc())
             .or_else(|_| NaiveDateTime::parse_from_str(checked, "%Y-%m-%d %H:%M:%S%.f"));
         match checked_at {
-            Ok(checked_at)
-                if now.signed_duration_since(checked_at).num_days() >= 14 =>
-            {
+            Ok(checked_at) if now.signed_duration_since(checked_at).num_days() >= 14 => {
                 return "stale";
             }
             Ok(_) => {}
@@ -875,11 +945,44 @@ pub fn opportunity_availability_status(
     }
 }
 
-pub fn rescore_leads(
-    db: &Db,
-    profile: &Profile,
-    threshold: i64,
-) -> Result<usize, rusqlite::Error> {
+pub fn opportunity_availability_status_with_override(
+    expiry_date: Option<&str>,
+    last_checked_at: Option<&str>,
+    verification_status: &str,
+    availability_override: Option<&str>,
+    now: chrono::NaiveDateTime,
+) -> &'static str {
+    let derived =
+        opportunity_availability_status(expiry_date, last_checked_at, verification_status, now);
+    match availability_override {
+        Some("expired") => "expired",
+        Some("needs_review") => "needs_review",
+        Some("active") => {
+            let Some(checked) = last_checked_at else {
+                return derived;
+            };
+            let checked_at = chrono::DateTime::parse_from_rfc3339(checked)
+                .map(|date| date.naive_utc())
+                .or_else(|_| {
+                    chrono::NaiveDateTime::parse_from_str(checked, "%Y-%m-%d %H:%M:%S%.f")
+                });
+            match checked_at {
+                Ok(checked_at) if now.signed_duration_since(checked_at).num_days() >= 14 => {
+                    if derived == "expired" {
+                        "expired"
+                    } else {
+                        "stale"
+                    }
+                }
+                Ok(_) => "active",
+                Err(_) => "needs_review",
+            }
+        }
+        _ => derived,
+    }
+}
+
+pub fn rescore_leads(db: &Db, profile: &Profile, threshold: i64) -> Result<usize, rusqlite::Error> {
     let leads = db.list_leads(None, None, None, 10_000)?;
     let documents: Vec<String> = leads.iter().map(matching::lead_semantic_text).collect();
     let idf = matching::build_idf(&documents);
@@ -889,10 +992,11 @@ pub fn rescore_leads(
             let metadata = db.get_opportunity_metadata_record(lead.id);
             let score = score_lead_with_context(lead, profile, metadata.as_ref(), Some(&idf));
             let expired = metadata.as_ref().is_some_and(|metadata| {
-                opportunity_availability_status(
+                opportunity_availability_status_with_override(
                     metadata.expiry_date.as_deref(),
                     metadata.last_checked_at.as_deref(),
                     &metadata.verification_status,
+                    metadata.availability_override.as_deref(),
                     chrono::Utc::now().naive_utc(),
                 ) == "expired"
             });
@@ -919,7 +1023,8 @@ pub fn lead_from_url(url: &str) -> NewLead {
     NewLead {
         source,
         title,
-        description: "Pasted manually. Add the role details and your fit notes, then run scoring.".to_string(),
+        description: "Pasted manually. Add the role details and your fit notes, then run scoring."
+            .to_string(),
         url,
         budget: None,
         budget_min: None,
@@ -979,13 +1084,14 @@ mod tests {
         let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
         let options =
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        archive
-            .start_file("word/document.xml", options)
-            .unwrap();
+        archive.start_file("word/document.xml", options).unwrap();
         archive.write_all(xml.as_bytes()).unwrap();
         for index in 0..extra_entries {
             archive
-                .start_file(format!("word/extra-{index}.xml"), SimpleFileOptions::default())
+                .start_file(
+                    format!("word/extra-{index}.xml"),
+                    SimpleFileOptions::default(),
+                )
                 .unwrap();
         }
         archive.finish().unwrap().into_inner()
@@ -1039,7 +1145,11 @@ mod tests {
         if k == 0 || relevance.len() < k {
             return None;
         }
-        let hits = relevance.iter().take(k).filter(|&&relevant| relevant).count();
+        let hits = relevance
+            .iter()
+            .take(k)
+            .filter(|&&relevant| relevant)
+            .count();
         Some(hits as f64 / k as f64)
     }
 
@@ -1048,7 +1158,11 @@ mod tests {
         if total_relevant == 0 || relevance.len() < k || k == 0 {
             return None;
         }
-        let hits = relevance.iter().take(k).filter(|&&relevant| relevant).count();
+        let hits = relevance
+            .iter()
+            .take(k)
+            .filter(|&&relevant| relevant)
+            .count();
         Some(hits as f64 / total_relevant as f64)
     }
 
@@ -1159,8 +1273,12 @@ mod tests {
         assert!(!standard.experience_match);
         assert!(!standard.education_match);
 
-        let experimental = WeightedExplainableMatcher
-            .explain_with_experimental_factors(&opportunity, &candidate, None, None);
+        let experimental = WeightedExplainableMatcher.explain_with_experimental_factors(
+            &opportunity,
+            &candidate,
+            None,
+            None,
+        );
         assert_eq!(experimental.factor_breakdown.experience_education, 10);
         assert!(experimental.experience_match);
         assert!(experimental.education_match);
@@ -1224,7 +1342,10 @@ mod tests {
             ..lead()
         };
         let unique_score = score_lead_against_profile(&partial_match, &profile);
-        assert!(unique_score >= 60, "expected strong match score, got {unique_score}");
+        assert!(
+            unique_score >= 60,
+            "expected strong match score, got {unique_score}"
+        );
 
         let duplicate_profile = Profile {
             skills: vec![
@@ -1236,7 +1357,10 @@ mod tests {
             ..profile.clone()
         };
         let explanation = explain_match(&partial_match, &duplicate_profile);
-        assert_eq!(score_lead_against_profile(&partial_match, &duplicate_profile), unique_score);
+        assert_eq!(
+            score_lead_against_profile(&partial_match, &duplicate_profile),
+            unique_score
+        );
         assert!(explanation.matched_skills.iter().any(|s| s == "React"));
         assert!(explanation.matched_skills.iter().any(|s| s == "TypeScript"));
         assert!(explanation.missing_skills.is_empty());
@@ -1280,10 +1404,9 @@ mod tests {
             OpportunityMatcher, WeightedExplainableMatcher,
         };
 
-        let dataset: EvaluationDataset = serde_json::from_str(include_str!(
-            "../tests/fixtures/recommendation_eval.json"
-        ))
-        .unwrap();
+        let dataset: EvaluationDataset =
+            serde_json::from_str(include_str!("../tests/fixtures/recommendation_eval.json"))
+                .unwrap();
 
         let lead_pairs: Vec<(&EvaluationOpportunity, Lead, OpportunityMetadata)> = dataset
             .opportunities
@@ -1318,6 +1441,7 @@ mod tests {
                     original_source_url: None,
                     duplicate_of: None,
                     review_status: "active".into(),
+                    availability_override: None,
                 };
                 (opportunity, lead, meta)
             })
@@ -1397,9 +1521,18 @@ mod tests {
             "eval k={}: keyword(P={:.3}, R={:.3}, F1={:.3}, MRR={:.3}) | weighted(P={:.3}, R={:.3}, F1={:.3}, MRR={:.3}) | hybrid(P={:.3}, R={:.3}, F1={:.3}, MRR={:.3})",
             dataset.k, kp, kr, kf1, kmrr, wp, wr, wf1, wmrr, hp, hr, hf1, hmrr
         );
-        assert!(hp >= kp, "hybrid precision should meet or exceed keyword baseline");
-        assert!(hr >= 0.80, "expected high recall@3 for hybrid matcher, got {hr:.3}");
-        assert!(hmrr >= 0.85, "expected high MRR for hybrid matcher, got {hmrr:.3}");
+        assert!(
+            hp >= kp,
+            "hybrid precision should meet or exceed keyword baseline"
+        );
+        assert!(
+            hr >= 0.80,
+            "expected high recall@3 for hybrid matcher, got {hr:.3}"
+        );
+        assert!(
+            hmrr >= 0.85,
+            "expected high MRR for hybrid matcher, got {hmrr:.3}"
+        );
     }
 
     #[test]
@@ -1407,7 +1540,8 @@ mod tests {
         let p = profile();
         let l = Lead {
             title: "Full stack role: React + Rust + Python".into(),
-            description: "Prefer someone strong in React front-end, Rust services and Python tooling.".into(),
+            description:
+                "Prefer someone strong in React front-end, Rust services and Python tooling.".into(),
             technologies: Some("React, Rust, Python".into()),
             ..lead()
         };
@@ -1443,8 +1577,36 @@ mod tests {
     }
 
     #[test]
+    fn outreach_templates_do_not_fill_missing_profile_facts_with_claims() {
+        let p = Profile {
+            name: None,
+            title: None,
+            email: None,
+            skills: vec![],
+            experience: None,
+            education: None,
+            portfolio: None,
+            linkedin: None,
+            ..profile()
+        };
+        for draft in generate_outreach(&lead(), &p) {
+            let body = draft.body.to_ascii_lowercase();
+            assert!(!body.contains("years of"));
+            assert!(!body.contains("freelance developer"));
+            assert!(!body.contains("experience in my skills"));
+            assert!(!body.contains("hands-on experience"));
+            assert!(!body.contains("available on request"));
+        }
+    }
+
+    #[test]
     fn builds_linkedin_auth_url() {
-        let url = linkedin_auth_url("cid", "http://localhost:5173/callback", "state123", "openid profile email");
+        let url = linkedin_auth_url(
+            "cid",
+            "http://localhost:5173/callback",
+            "state123",
+            "openid profile email",
+        );
         assert!(url.contains("response_type=code"));
         assert!(url.contains("client_id=cid"));
         assert!(url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fcallback"));
@@ -1454,8 +1616,14 @@ mod tests {
     #[test]
     fn guesses_sources_and_builds_manual_lead() {
         assert_eq!(guess_source("https://www.upwork.com/jobs/~x"), "upwork");
-        assert_eq!(guess_source("https://www.facebook.com/groups/123"), "facebook");
-        assert_eq!(guess_source("https://www.indeed.com/viewjob?jk=9"), "indeed");
+        assert_eq!(
+            guess_source("https://www.facebook.com/groups/123"),
+            "facebook"
+        );
+        assert_eq!(
+            guess_source("https://www.indeed.com/viewjob?jk=9"),
+            "indeed"
+        );
         assert_eq!(
             guess_source("https://upwork.example.invalid/jobs/123"),
             "manual"
@@ -1520,21 +1688,11 @@ mod tests {
             "unverified"
         );
         assert_eq!(
-            opportunity_availability_status(
-                None,
-                Some("2026-03-09 12:00:00"),
-                "active",
-                now
-            ),
+            opportunity_availability_status(None, Some("2026-03-09 12:00:00"), "active", now),
             "active"
         );
         assert_eq!(
-            opportunity_availability_status(
-                None,
-                Some("2026-02-20 12:00:00"),
-                "active",
-                now
-            ),
+            opportunity_availability_status(None, Some("2026-02-20 12:00:00"), "active", now),
             "stale"
         );
         assert_eq!(
@@ -1549,6 +1707,26 @@ mod tests {
         assert_eq!(
             opportunity_availability_status(Some("not-a-date"), None, "active", now),
             "needs_review"
+        );
+        assert_eq!(
+            opportunity_availability_status_with_override(
+                None,
+                Some("2026-03-09 12:00:00"),
+                "source_verified",
+                Some("expired"),
+                now,
+            ),
+            "expired"
+        );
+        assert_eq!(
+            opportunity_availability_status_with_override(
+                None,
+                Some("2026-03-09 12:00:00"),
+                "unverified",
+                Some("active"),
+                now,
+            ),
+            "active"
         );
     }
 
@@ -1591,7 +1769,10 @@ mod tests {
 
     #[test]
     fn docx_extraction_rejects_excessive_archive_entries() {
-        let content = make_docx("<w:document><w:p><w:t>resume</w:t></w:p></w:document>", MAX_DOCX_ENTRIES);
+        let content = make_docx(
+            "<w:document><w:p><w:t>resume</w:t></w:p></w:document>",
+            MAX_DOCX_ENTRIES,
+        );
         let result = extract_docx_text(&content);
         assert!(result.unwrap_err().contains("too many entries"));
     }

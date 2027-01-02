@@ -10,6 +10,7 @@ import Modal from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toast";
 import { useLocation, useNavigate } from "react-router-dom";
+import { formatBudget } from "../lib/format";
 
 interface Filters {
   q: string;
@@ -31,6 +32,7 @@ export default function Leads() {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Lead | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [convertingLeadId, setConvertingLeadId] = useState<number | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const { notify } = useToast();
 
@@ -81,6 +83,19 @@ export default function Leads() {
       void load();
     } catch (e) {
       notify(e instanceof Error ? e.message : "Delete failed", "error");
+    }
+  };
+
+  const convertLead = async (id: number) => {
+    setConvertingLeadId(id);
+    try {
+      const result = await api.convertLead(id);
+      notify(result.message || "Converted to client");
+      await load();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Failed to convert lead to client", "error");
+    } finally {
+      setConvertingLeadId(null);
     }
   };
 
@@ -237,7 +252,11 @@ export default function Leads() {
                   </td>
                   <td className="px-3 py-3">
                     <p className="text-sm text-slate-500">{lead.location || "—"}</p>
-                    {lead.budget && <p className="text-xs text-slate-400">${lead.budget}</p>}
+                    {formatBudget(lead.budget, lead.currency) && (
+                      <p className="text-xs text-slate-400">
+                        {formatBudget(lead.budget, lead.currency)}
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex gap-2">
@@ -248,6 +267,14 @@ export default function Leads() {
                         onClick={() => setEditing(lead)}
                       >
                         Edit
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={convertingLeadId === lead.id}
+                        onClick={() => void convertLead(lead.id)}
+                      >
+                        Convert to client
                       </Button>
                       <Button
                         variant="danger"

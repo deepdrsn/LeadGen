@@ -332,6 +332,7 @@ export interface OpportunityMetadata {
   original_source_url: string | null;
   duplicate_of: number | null;
   review_status: string;
+  availability_override: "active" | "expired" | "needs_review" | null;
 }
 
 export interface OpportunityFreshness {

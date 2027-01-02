@@ -20,6 +20,10 @@ vi.mock("../api", () => ({
     leadMatch: vi.fn(),
     leadSkillGap: vi.fn(),
     addApplication: vi.fn(),
+    applyKit: vi.fn(),
+    leadOutreach: vi.fn(),
+    getOpportunityMetadata: vi.fn(),
+    updateOpportunityMetadata: vi.fn(),
   },
 }));
 
@@ -103,6 +107,76 @@ describe("Discover opportunities", () => {
       expect(api.listLeads).toHaveBeenLastCalledWith(
         expect.objectContaining({ source: "indeed", limit: 1000 }),
       );
+    });
+  });
+
+  it("loads both application APIs and lets the user edit and copy a draft", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const lead = createLead(1);
+    const draft = { medium: "email", subject: "Application", body: "Original text" };
+    vi.mocked(api.applyKit).mockResolvedValue({
+      lead,
+      apply_url: lead.url,
+      source: lead.source,
+      outreach: [draft],
+      contact: { name: null, email: null, portfolio: null, github: null, linkedin: null },
+    });
+    vi.mocked(api.leadOutreach).mockResolvedValue([draft]);
+    renderDiscover();
+    await screen.findByText("Opportunity 1");
+
+    await user.click(screen.getAllByRole("button", { name: /draft application/i })[0]);
+    const editor = await screen.findByLabelText(/draft text/i);
+    expect(api.applyKit).toHaveBeenCalledWith(lead.id);
+    expect(api.leadOutreach).toHaveBeenCalledWith(lead.id);
+    await user.clear(editor);
+    await user.type(editor, "Edited and reviewed");
+    await user.click(screen.getByRole("button", { name: /copy edited draft/i }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("Subject: Application\n\nEdited and reviewed");
+    });
+    expect(screen.getByRole("link", { name: /open original listing to apply/i })).toHaveAttribute(
+      "href",
+      lead.url,
+    );
+  });
+
+  it("loads, edits, and saves supported opportunity metadata", async () => {
+    const user = userEvent.setup();
+    const lead = createLead(1);
+    vi.mocked(api.getOpportunityMetadata).mockResolvedValue({
+      lead_id: lead.id,
+      employment_type: null,
+      location_scope: null,
+      expiry_date: null,
+      last_checked_at: null,
+      verification_status: "unverified",
+      original_source_url: null,
+      duplicate_of: null,
+      review_status: "active",
+      availability_override: null,
+    });
+    renderDiscover();
+    await screen.findByText("Opportunity 1");
+    const menu = document.querySelector('summary[aria-label="More actions for Opportunity 1"]');
+    if (!menu) throw new Error("Opportunity action menu is missing");
+    await user.click(menu);
+    await user.click(screen.getAllByRole("button", { name: /edit metadata/i })[0]);
+    await user.selectOptions(await screen.findByLabelText(/employment type/i), "internship");
+    await user.selectOptions(screen.getAllByLabelText(/^verification$/i)[1], "source_verified");
+    await user.click(screen.getByRole("button", { name: /save metadata/i }));
+
+    await waitFor(() => {
+      expect(api.getOpportunityMetadata).toHaveBeenCalledWith(lead.id);
+      expect(api.updateOpportunityMetadata).toHaveBeenCalledWith(lead.id, expect.objectContaining({
+        employment_type: "internship",
+        verification_status: "source_verified",
+      }));
     });
   });
 });

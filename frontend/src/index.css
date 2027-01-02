@@ -338,49 +338,46 @@ input::placeholder, textarea::placeholder { color: #a99a8b; opacity: 1; }
   .page-header { align-items: flex-start; flex-direction: column; }
   .page-title { font-size: 28px; }
 }
+@media(max-width:1000px) {
+  .discover-toolbar { grid-template-columns: repeat(4, minmax(88px, 1fr)); }
+  .discover-search-wrap { grid-column: span 2; }
+  .discover-toolbar-button.primary { grid-column: span 2; }
+}
+@media(max-width:700px) {
+  .app-shell { --sidebar-width: 184px; }
+  .app-main { margin-left: 0; }
+  .app-main::before, .app-main::after { left: 0; width: 100vw; }
+  .app-topbar { height: 58px; gap: 9px; padding: 0 12px; }
+  .topbar-search-form { width: auto; flex: 1; }
+  .topbar-search-form kbd { display: none; }
+  .topbar-actions { gap: 5px; }
+  .topbar-profile { gap: 0; }
+  .topbar-profile > span:not(.avatar), .topbar-chevron { display: none; }
+  .app-content { padding: 18px 13px 30px; }
+  .discover-heading { align-items: flex-start; }
+  .discover-heading h1 { font-size: 21px; }
+  .opportunity-count-card { min-width: 130px; gap: 7px; padding: 8px; }
+  .count-icon { width: 29px; height: 29px; }
+  .count-copy strong { font-size: 15px; }
+  .discover-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px; }
+  .discover-select, .discover-search-wrap, .discover-toolbar-button, .discover-more-filters { grid-column: auto; }
+  .discover-search-wrap { grid-column: span 2; }
+  .discover-toolbar-button.primary { grid-column: span 2; }
+  .discover-more-filters > summary { width: 100%; }
+  .leads-filter-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .leads-filter-toolbar .discover-search-wrap { grid-column: span 2; }
+  .discover-pagination { align-items: flex-start; flex-direction: column; }
+  .pagination-controls { align-self: flex-end; }
+}
 @media(max-width:420px) {
   .hero h1 { font-size: 41px; }
-
-  @media(max-width:1000px) {
-    .discover-toolbar { grid-template-columns: repeat(4, minmax(88px, 1fr)); }
-    .discover-search-wrap { grid-column: span 2; }
-    .discover-toolbar-button.primary { grid-column: span 2; }
-  }
-  @media(max-width:700px) {
-    .app-shell { --sidebar-width: 184px; }
-    .app-main { margin-left: 0; }
-    .app-main::before, .app-main::after { left: 0; width: 100vw; }
-    .app-topbar { height: 58px; gap: 9px; padding: 0 12px; }
-    .topbar-search-form { width: auto; flex: 1; }
-    .topbar-search-form kbd { display: none; }
-    .topbar-actions { gap: 5px; }
-    .topbar-profile { gap: 0; }
-    .topbar-profile > span:not(.avatar), .topbar-chevron { display: none; }
-    .app-content { padding: 18px 13px 30px; }
-    .discover-heading { align-items: flex-start; }
-    .discover-heading h1 { font-size: 21px; }
-    .opportunity-count-card { min-width: 130px; gap: 7px; padding: 8px; }
-    .count-icon { width: 29px; height: 29px; }
-    .count-copy strong { font-size: 15px; }
-    .discover-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px; }
-    .discover-select, .discover-search-wrap, .discover-toolbar-button, .discover-more-filters { grid-column: auto; }
-    .discover-search-wrap { grid-column: span 2; }
-    .discover-toolbar-button.primary { grid-column: span 2; }
-    .discover-more-filters > summary { width: 100%; }
-    .leads-filter-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .leads-filter-toolbar .discover-search-wrap { grid-column: span 2; }
-    .discover-pagination { align-items: flex-start; flex-direction: column; }
-    .pagination-controls { align-self: flex-end; }
-  }
-  @media(max-width:420px) {
-    .discover-heading { flex-direction: column; }
-    .opportunity-count-card { width: 100%; }
-    .discover-toolbar { grid-template-columns: 1fr 1fr; }
-    .leads-filter-toolbar > button { grid-column: span 2; }
-    .discover-results-card { margin-inline: -1px; }
-    .discover-pagination { font-size: 8px; }
-    .pagination-controls { align-self: stretch; justify-content: space-between; }
-  }
+  .discover-heading { flex-direction: column; }
+  .opportunity-count-card { width: 100%; }
+  .discover-toolbar { grid-template-columns: 1fr 1fr; }
+  .leads-filter-toolbar > button { grid-column: span 2; }
+  .discover-results-card { margin-inline: -1px; }
+  .discover-pagination { font-size: 8px; }
+  .pagination-controls { align-self: stretch; justify-content: space-between; }
   .features { grid-template-columns: 1fr; }
   .nav-actions .btn { padding: 9px 11px; font-size: 11px; }
   .preview-stats b { font-size: 17px; }

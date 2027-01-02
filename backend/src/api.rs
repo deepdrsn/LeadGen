@@ -39,7 +39,10 @@ pub fn router(db: Db) -> Router {
         .route("/leads/rescore", post(rescore_leads))
         .route("/leads/queue", get(lead_queue))
         .route("/leads/freshness", get(list_opportunity_freshness))
-        .route("/leads/:id", get(get_lead).put(update_lead).delete(remove_lead))
+        .route(
+            "/leads/:id",
+            get(get_lead).put(update_lead).delete(remove_lead),
+        )
         .route("/leads/:id/status", patch(update_status))
         .route("/leads/:id/notes", patch(update_notes))
         .route("/leads/:id/freshness", put(update_opportunity_freshness))
@@ -49,17 +52,34 @@ pub fn router(db: Db) -> Router {
         .route("/leads/:id/skill-gap", get(lead_skill_gap))
         .route("/skill-gap/summary", get(skill_gap_summary))
         .route("/recommendations/evaluate", get(evaluate_recommendations))
-        .route("/leads/:id/metadata", get(get_opportunity_metadata).put(update_opportunity_metadata))
+        .route(
+            "/leads/:id/metadata",
+            get(get_opportunity_metadata).put(update_opportunity_metadata),
+        )
         .route("/leads/duplicates", get(list_opportunity_duplicates))
-        .route("/leads/duplicates/detect", post(detect_opportunity_duplicates))
+        .route(
+            "/leads/duplicates/detect",
+            post(detect_opportunity_duplicates),
+        )
         .route("/leads/duplicates/:id", put(resolve_opportunity_duplicate))
         .route("/leads/:id/to-client", post(to_client))
         .route("/clients", get(list_clients).post(add_client))
-        .route("/clients/:id", get(get_client).put(update_client).delete(remove_client))
-        .route("/applications", get(list_applications).post(add_application))
+        .route(
+            "/clients/:id",
+            get(get_client).put(update_client).delete(remove_client),
+        )
+        .route(
+            "/applications",
+            get(list_applications).post(add_application),
+        )
         .route("/applications/due", get(applications_due))
         .route("/applications/:id/history", get(application_history))
-        .route("/applications/:id", get(get_application).patch(update_application).delete(delete_application))
+        .route(
+            "/applications/:id",
+            get(get_application)
+                .patch(update_application)
+                .delete(delete_application),
+        )
         .route("/profile", get(get_profile).put(put_profile))
         .route(
             "/resumes",
@@ -71,21 +91,33 @@ pub fn router(db: Db) -> Router {
         )
         .route("/resumes/:id", get(get_resume).delete(delete_resume))
         .route("/resumes/:id/review", put(review_resume))
-        .route("/resumes/:id/apply-to-profile", post(apply_resume_to_profile))
+        .route(
+            "/resumes/:id/apply-to-profile",
+            post(apply_resume_to_profile),
+        )
         .route("/linkedin/auth-url", get(linkedin_auth_url))
         .route("/linkedin/callback", post(linkedin_callback))
         .route("/linkedin/status", get(linkedin_status))
         .route("/settings/keywords", get(get_keywords).put(put_keywords))
         .route("/settings/sources", get(get_sources).put(put_sources))
-        .route("/settings/linkedin", get(get_linkedin_settings).put(put_linkedin_settings))
-        .route("/settings/auto-update", get(get_auto_update_settings).put(put_auto_update_settings))
+        .route(
+            "/settings/linkedin",
+            get(get_linkedin_settings).put(put_linkedin_settings),
+        )
+        .route(
+            "/settings/auto-update",
+            get(get_auto_update_settings).put(put_auto_update_settings),
+        )
         .route("/scrape", post(scrape))
         .layer(middleware::from_fn_with_state(db.clone(), auth_middleware));
 
     let admin = Router::new()
         .route("/admin/users", get(list_admin_users))
         .route("/admin/users/:username/role", put(update_admin_role))
-        .route("/admin/users/:username", axum::routing::delete(delete_admin_user))
+        .route(
+            "/admin/users/:username",
+            axum::routing::delete(delete_admin_user),
+        )
         .layer(middleware::from_fn_with_state(db.clone(), admin_middleware));
 
     public.merge(protected).merge(admin).with_state(db)
@@ -103,21 +135,28 @@ async fn auth_middleware(State(db): State<Db>, req: Request, next: Next) -> Resp
     if method == axum::http::Method::OPTIONS {
         return next.run(req).await;
     }
-    let username = req
+    let token = req
         .headers()
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .and_then(|token| auth::username_for_token(&db, token));
-    match username {
-        Some(username) => {
-            let mut req = req;
-            req.extensions_mut().insert(CurrentUsername(username.clone()));
-            req.extensions_mut().insert(crate::db::user_db_for(&username));
-            next.run(req).await
-        }
-        None => (StatusCode::UNAUTHORIZED, "unauthorized".to_string()).into_response(),
+        .map(str::to_owned);
+    let Some(token) = token else {
+        return (StatusCode::UNAUTHORIZED, "unauthorized".to_string()).into_response();
+    };
+    let Some(username) = auth::username_for_token(&db, &token) else {
+        return (StatusCode::UNAUTHORIZED, "unauthorized".to_string()).into_response();
+    };
+
+    let user_db = crate::db::user_db_for(&username);
+    if auth::username_for_token(&db, &token).as_deref() != Some(username.as_str()) {
+        return (StatusCode::UNAUTHORIZED, "unauthorized".to_string()).into_response();
     }
+
+    let mut req = req;
+    req.extensions_mut().insert(CurrentUsername(username));
+    req.extensions_mut().insert(user_db);
+    next.run(req).await
 }
 
 async fn admin_middleware(State(db): State<Db>, req: Request, next: Next) -> Response {
@@ -131,7 +170,11 @@ async fn admin_middleware(State(db): State<Db>, req: Request, next: Next) -> Res
         return (StatusCode::UNAUTHORIZED, "unauthorized".to_string()).into_response();
     };
     if db.user_role(&username).as_deref() != Some("admin") {
-        return (StatusCode::FORBIDDEN, "administrator access required".to_string()).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            "administrator access required".to_string(),
+        )
+            .into_response();
     }
     let mut req = req;
     req.extensions_mut().insert(db);
@@ -216,10 +259,14 @@ async fn register(
             }
         })?;
     // Create this user's isolated data database (full schema + default settings).
-    db.create_user_data(&username)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "failed to initialize account data".into()))?;
-    let token = auth::create_session(&db, &username)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    db.create_user_data(&username).map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "failed to initialize account data".into(),
+        )
+    })?;
+    let token =
+        auth::create_session(&db, &username).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::json!({
         "message": "account created",
         "token": token,
@@ -257,7 +304,10 @@ async fn login(
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     if req.username.trim().is_empty() || req.password.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "username and password are required".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "username and password are required".into(),
+        ));
     }
     let username = req.username.trim();
     let now = chrono::Utc::now().timestamp();
@@ -277,12 +327,20 @@ async fn login(
                 let token = auth::create_session(&db, username)
                     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
                 let role = db.user_role(username).unwrap_or_else(|| "user".to_string());
-                Ok(Json(serde_json::json!({ "token": token, "username": username, "role": role })))
+                Ok(Json(
+                    serde_json::json!({ "token": token, "username": username, "role": role }),
+                ))
             } else {
-                Err((StatusCode::UNAUTHORIZED, "invalid username or password".into()))
+                Err((
+                    StatusCode::UNAUTHORIZED,
+                    "invalid username or password".into(),
+                ))
             }
         }
-        None => Err((StatusCode::UNAUTHORIZED, "invalid username or password".into())),
+        None => Err((
+            StatusCode::UNAUTHORIZED,
+            "invalid username or password".into(),
+        )),
     }
 }
 
@@ -298,7 +356,9 @@ async fn refresh_session(
         .ok_or((StatusCode::UNAUTHORIZED, "unauthorized".to_string()))?;
     let expires_at = auth::renew_session(&db, token)
         .ok_or((StatusCode::UNAUTHORIZED, "session expired".to_string()))?;
-    Ok(Json(serde_json::json!({ "message": "session renewed", "expires_at": expires_at })))
+    Ok(Json(
+        serde_json::json!({ "message": "session renewed", "expires_at": expires_at }),
+    ))
 }
 
 async fn create_recovery_key(
@@ -327,7 +387,10 @@ async fn change_password(
         .user_password_hash(&username)
         .ok_or((StatusCode::NOT_FOUND, "user not found".to_string()))?;
     if !auth::verify_password(&req.current_password, &stored) {
-        return Err((StatusCode::FORBIDDEN, "current password is incorrect".into()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "current password is incorrect".into(),
+        ));
     }
     let new_hash = auth::hash_password(&req.new_password);
     let token = auth::generate_session_token();
@@ -358,7 +421,10 @@ async fn recover_password(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let username = req.username.trim();
     if username.is_empty() || req.recovery_key.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "username and recovery key are required".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "username and recovery key are required".into(),
+        ));
     }
     if let Some(msg) = password_error(&req.new_password) {
         return Err((StatusCode::BAD_REQUEST, msg.into()));
@@ -403,17 +469,20 @@ async fn recover_password(
                     "role": role,
                 })))
             } else {
-                Err((StatusCode::UNAUTHORIZED, "invalid username or recovery key".into()))
+                Err((
+                    StatusCode::UNAUTHORIZED,
+                    "invalid username or recovery key".into(),
+                ))
             }
         }
-        None => Err((StatusCode::UNAUTHORIZED, "invalid username or recovery key".into())),
+        None => Err((
+            StatusCode::UNAUTHORIZED,
+            "invalid username or recovery key".into(),
+        )),
     }
 }
 
-async fn auth_status(
-    State(db): State<Db>,
-    req: Request,
-) -> Json<serde_json::Value> {
+async fn auth_status(State(db): State<Db>, req: Request) -> Json<serde_json::Value> {
     let authenticated = req
         .headers()
         .get(axum::http::header::AUTHORIZATION)
@@ -482,7 +551,7 @@ async fn delete_admin_user(
         .map_err(rusqlite_err)?
     {
         crate::db::AdminUpdateOutcome::Updated => Ok(Json(ApiMessage {
-            message: "user deleted".into(),
+            message: "user access removed; personal data archived locally".into(),
         })),
         crate::db::AdminUpdateOutcome::NotFound => {
             Err((StatusCode::NOT_FOUND, "user not found".into()))
@@ -499,23 +568,21 @@ async fn health() -> &'static str {
 }
 
 async fn stats(Extension(db): Extension<Db>) -> Json<Stats> {
-    Json(db.stats().unwrap_or_else(|_e| {
-        Stats {
-            total_leads: 0,
-            new_leads: 0,
-            applied_leads: 0,
-            won_leads: 0,
-            total_clients: 0,
-            active_clients: 0,
-            total_applications: 0,
-            interviewed: 0,
-            hired: 0,
-            by_source: vec![],
-            top_technologies: vec![],
-            due_applications: 0,
-            status_distribution: vec![],
-            application_trend: vec![],
-        }
+    Json(db.stats().unwrap_or_else(|_e| Stats {
+        total_leads: 0,
+        new_leads: 0,
+        applied_leads: 0,
+        won_leads: 0,
+        total_clients: 0,
+        active_clients: 0,
+        total_applications: 0,
+        interviewed: 0,
+        hired: 0,
+        by_source: vec![],
+        top_technologies: vec![],
+        due_applications: 0,
+        status_distribution: vec![],
+        application_trend: vec![],
     }))
 }
 
@@ -543,7 +610,7 @@ pub struct OpportunityMetadataRequest {
 
 #[derive(Deserialize)]
 struct FreshnessCheckRequest {
-    verification_status: String,
+    availability_status: String,
 }
 
 #[derive(Deserialize)]
@@ -555,15 +622,16 @@ async fn list_leads(
     Extension(db): Extension<Db>,
     Query(q): Query<LeadQuery>,
 ) -> Result<Json<Vec<Lead>>, (axum::http::StatusCode, String)> {
-    if q
-        .location_scope
-        .as_deref()
-        .is_some_and(|scope| !["nepal", "remote", "international"].contains(&scope.to_lowercase().as_str()))
-    {
+    if q.location_scope.as_deref().is_some_and(|scope| {
+        !["nepal", "remote", "international"].contains(&scope.to_lowercase().as_str())
+    }) {
         return Err((StatusCode::BAD_REQUEST, "invalid location_scope".into()));
     }
     if q.min_score.is_some_and(|score| !(0..=100).contains(&score)) {
-        return Err((StatusCode::BAD_REQUEST, "min_score must be between 0 and 100".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "min_score must be between 0 and 100".into(),
+        ));
     }
     let limit = q.limit.unwrap_or(200).clamp(1, 1000);
     db.list_leads_filtered(&LeadFilters {
@@ -690,10 +758,9 @@ async fn evaluate_recommendations() -> Json<serde_json::Value> {
         relevant: bool,
     }
 
-    let dataset: EvalDataset = serde_json::from_str(include_str!(
-        "../tests/fixtures/recommendation_eval.json"
-    ))
-    .expect("valid recommendation_eval.json fixture");
+    let dataset: EvalDataset =
+        serde_json::from_str(include_str!("../tests/fixtures/recommendation_eval.json"))
+            .expect("valid recommendation_eval.json fixture");
 
     let pairs: Vec<(&EvalOpp, Lead, OpportunityMetadata)> = dataset
         .opportunities
@@ -728,11 +795,15 @@ async fn evaluate_recommendations() -> Json<serde_json::Value> {
                 original_source_url: None,
                 duplicate_of: None,
                 review_status: "active".into(),
+                availability_override: None,
             };
             (o, lead, meta)
         })
         .collect();
-    let docs: Vec<String> = pairs.iter().map(|(_, l, _)| lead_semantic_text(l)).collect();
+    let docs: Vec<String> = pairs
+        .iter()
+        .map(|(_, l, _)| lead_semantic_text(l))
+        .collect();
     let idf = build_idf(&docs);
 
     let run = |matcher: &dyn OpportunityMatcher| -> serde_json::Value {
@@ -775,10 +846,9 @@ async fn evaluate_recommendations() -> Json<serde_json::Value> {
             let relevance: Vec<bool> = ranked
                 .iter()
                 .map(|(o, _)| {
-                    dataset
-                        .labels
-                        .iter()
-                        .any(|lbl| lbl.profile_id == c.id && lbl.opportunity_id == o.id && lbl.relevant)
+                    dataset.labels.iter().any(|lbl| {
+                        lbl.profile_id == c.id && lbl.opportunity_id == o.id && lbl.relevant
+                    })
                 })
                 .collect();
             hits += relevance.iter().take(dataset.k).filter(|&&r| r).count();
@@ -792,7 +862,11 @@ async fn evaluate_recommendations() -> Json<serde_json::Value> {
         }
         let p = hits as f64 / selected.max(1) as f64;
         let r = hits as f64 / rel_total.max(1) as f64;
-        let f1 = if p + r == 0.0 { 0.0 } else { 2.0 * p * r / (p + r) };
+        let f1 = if p + r == 0.0 {
+            0.0
+        } else {
+            2.0 * p * r / (p + r)
+        };
         let mrr = mrr_sum / dataset.profiles.len().max(1) as f64;
         serde_json::json!({
             "algorithm": matcher.name(),
@@ -824,7 +898,9 @@ async fn get_opportunity_metadata(
     if db.get_lead(id).map_err(rusqlite_err)?.is_none() {
         return Err((StatusCode::NOT_FOUND, "lead not found".into()));
     }
-    db.get_opportunity_metadata(id).map(Json).map_err(rusqlite_err)
+    db.get_opportunity_metadata(id)
+        .map(Json)
+        .map_err(rusqlite_err)
 }
 
 async fn update_opportunity_metadata(
@@ -835,10 +911,16 @@ async fn update_opportunity_metadata(
     if db.get_lead(id).map_err(rusqlite_err)?.is_none() {
         return Err((StatusCode::NOT_FOUND, "lead not found".into()));
     }
-    let allowed = ["unverified", "source_verified", "needs_review", "active", "expired"];
-    let verification = request.verification_status.as_deref().unwrap_or("unverified");
+    let allowed = ["unverified", "source_verified", "needs_review"];
+    let verification = request
+        .verification_status
+        .as_deref()
+        .unwrap_or("unverified");
     if !allowed.contains(&verification) {
-        return Err((StatusCode::BAD_REQUEST, "invalid verification_status".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "invalid verification_status".into(),
+        ));
     }
     let location_scope = request
         .location_scope
@@ -846,9 +928,10 @@ async fn update_opportunity_metadata(
         .map(str::trim)
         .filter(|scope| !scope.is_empty())
         .map(str::to_ascii_lowercase);
-    if location_scope.as_deref().is_some_and(|scope| {
-        !["nepal", "remote", "international"].contains(&scope)
-    }) {
+    if location_scope
+        .as_deref()
+        .is_some_and(|scope| !["nepal", "remote", "international"].contains(&scope))
+    {
         return Err((StatusCode::BAD_REQUEST, "invalid location_scope".into()));
     }
     let employment_type = request
@@ -863,10 +946,14 @@ async fn update_opportunity_metadata(
         .map(str::trim)
         .filter(|date| !date.is_empty())
         .map(str::to_string);
-    if expiry_date.as_deref().is_some_and(|date| {
-        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
-    }) {
-        return Err((StatusCode::BAD_REQUEST, "expiry_date must use YYYY-MM-DD".into()));
+    if expiry_date
+        .as_deref()
+        .is_some_and(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err())
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "expiry_date must use YYYY-MM-DD".into(),
+        ));
     }
     let original_source_url = match request
         .original_source_url
@@ -912,7 +999,13 @@ fn normalize_employment_type(value: &str) -> Result<String, String> {
     };
     if matches!(
         normalized,
-        "full_time" | "part_time" | "internship" | "freelance" | "contract" | "temporary" | "entry_level"
+        "full_time"
+            | "part_time"
+            | "internship"
+            | "freelance"
+            | "contract"
+            | "temporary"
+            | "entry_level"
     ) {
         Ok(normalized.to_string())
     } else {
@@ -923,7 +1016,9 @@ fn normalize_employment_type(value: &str) -> Result<String, String> {
 async fn list_opportunity_freshness(
     Extension(db): Extension<Db>,
 ) -> Result<Json<Vec<crate::models::OpportunityFreshness>>, (StatusCode, String)> {
-    db.list_opportunity_freshness().map(Json).map_err(rusqlite_err)
+    db.list_opportunity_freshness()
+        .map(Json)
+        .map_err(rusqlite_err)
 }
 
 async fn update_opportunity_freshness(
@@ -935,12 +1030,15 @@ async fn update_opportunity_freshness(
         return Err((StatusCode::NOT_FOUND, "lead not found".into()));
     }
     if !matches!(
-        request.verification_status.as_str(),
+        request.availability_status.as_str(),
         "active" | "expired" | "needs_review"
     ) {
-        return Err((StatusCode::BAD_REQUEST, "verification_status must be active, expired, or needs_review".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "status must be active, expired, or needs_review".into(),
+        ));
     }
-    db.update_freshness_check(id, &request.verification_status)
+    db.update_freshness_check(id, &request.availability_status)
         .map_err(rusqlite_err)?;
     let profile = hunt::Profile::from_db(&db);
     hunt::rescore_leads(&db, &profile, db.auto_queue_threshold()).map_err(rusqlite_err)?;
@@ -970,14 +1068,23 @@ async fn resolve_opportunity_duplicate(
     Path(id): Path<i64>,
     Json(request): Json<DuplicateReviewRequest>,
 ) -> Result<Json<ApiMessage>, (StatusCode, String)> {
-    if !matches!(request.review_status.as_str(), "confirmed_duplicate" | "dismissed") {
-        return Err((StatusCode::BAD_REQUEST, "review_status must be confirmed_duplicate or dismissed".into()));
+    if !matches!(
+        request.review_status.as_str(),
+        "confirmed_duplicate" | "dismissed"
+    ) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "review_status must be confirmed_duplicate or dismissed".into(),
+        ));
     }
     if !db
         .resolve_duplicate(id, &request.review_status)
         .map_err(rusqlite_err)?
     {
-        return Err((StatusCode::NOT_FOUND, "duplicate candidate not found".into()));
+        return Err((
+            StatusCode::NOT_FOUND,
+            "duplicate candidate not found".into(),
+        ));
     }
     Ok(Json(ApiMessage {
         message: "duplicate review saved".into(),
@@ -1013,7 +1120,10 @@ async fn add_lead(
     }
     hunt::normalize_new_lead(&mut l).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     if !db.insert_lead(&l).map_err(rusqlite_err)? {
-        return Err((StatusCode::CONFLICT, "an opportunity with this URL already exists".into()));
+        return Err((
+            StatusCode::CONFLICT,
+            "an opportunity with this URL already exists".into(),
+        ));
     }
     Ok(Json(ApiMessage {
         message: "lead added".into(),
@@ -1029,13 +1139,23 @@ async fn update_lead(
         .get_lead(id)
         .map_err(rusqlite_err)?
         .ok_or((StatusCode::NOT_FOUND, "lead not found".into()))?;
-    update.title = update.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    update.title = update
+        .title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if update.title.is_empty() || update.title.len() > 300 {
-        return Err((StatusCode::BAD_REQUEST, "title must contain between 1 and 300 characters".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "title must contain between 1 and 300 characters".into(),
+        ));
     }
     update.description = update.description.trim().to_string();
     if update.description.len() > 100_000 {
-        return Err((StatusCode::BAD_REQUEST, "description must not exceed 100000 bytes".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "description must not exceed 100000 bytes".into(),
+        ));
     }
     update.url = if existing.source == "manual" && update.url.trim().starts_with("manual://") {
         update.url.trim().to_string()
@@ -1048,7 +1168,10 @@ async fn update_lead(
         .map_err(rusqlite_err)?
         .is_some_and(|existing_id| existing_id != id)
     {
-        return Err((StatusCode::CONFLICT, "an opportunity with this URL already exists".into()));
+        return Err((
+            StatusCode::CONFLICT,
+            "an opportunity with this URL already exists".into(),
+        ));
     }
     update.location = update.location.take().and_then(|value| {
         let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1107,7 +1230,10 @@ async fn import_lead_url(
     let mut lead = hunt::lead_from_url(&url);
     hunt::normalize_new_lead(&mut lead).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     if !db.insert_lead(&lead).map_err(rusqlite_err)? {
-        return Err((StatusCode::CONFLICT, "an opportunity with this URL already exists".into()));
+        return Err((
+            StatusCode::CONFLICT,
+            "an opportunity with this URL already exists".into(),
+        ));
     }
     Ok(Json(ApiMessage {
         message: "lead imported from URL — add details and run scoring".into(),
@@ -1115,11 +1241,15 @@ async fn import_lead_url(
 }
 
 /// Recompute every lead's fit score from the current lead/profile data.
-async fn rescore_leads(Extension(db): Extension<Db>) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+async fn rescore_leads(
+    Extension(db): Extension<Db>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     let profile = hunt::Profile::from_db(&db);
     let threshold = db.auto_queue_threshold();
     let updated = hunt::rescore_leads(&db, &profile, threshold).map_err(rusqlite_err)?;
-    Ok(Json(serde_json::json!({ "message": "leads rescored", "updated": updated })))
+    Ok(Json(
+        serde_json::json!({ "message": "leads rescored", "updated": updated }),
+    ))
 }
 
 async fn remove_lead(
@@ -1137,7 +1267,15 @@ async fn update_status(
     Path(id): Path<i64>,
     Json(s): Json<StatusUpdate>,
 ) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
-    let valid = ["new", "shortlisted", "applied", "responded", "won", "lost", "archived"];
+    let valid = [
+        "new",
+        "shortlisted",
+        "applied",
+        "responded",
+        "won",
+        "lost",
+        "archived",
+    ];
     if !valid.contains(&s.status.as_str()) {
         return Err((axum::http::StatusCode::BAD_REQUEST, "invalid status".into()));
     }
@@ -1170,7 +1308,6 @@ async fn to_client(
         return Err((axum::http::StatusCode::NOT_FOUND, "lead not found".into()));
     }
     db.client_from_lead(id).map_err(rusqlite_err)?;
-    db.update_lead_status(id, "applied").map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
         message: "converted to client".into(),
     }))
@@ -1213,8 +1350,16 @@ async fn update_client(
     Path(id): Path<i64>,
     Json(mut c): Json<Client>,
 ) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
+    if c.name.trim().is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "name required".into()));
+    }
+    if !matches!(c.status.as_str(), "active" | "inactive" | "blacklisted") {
+        return Err((StatusCode::BAD_REQUEST, "invalid client status".into()));
+    }
     c.id = id;
-    db.update_client(&c).map_err(rusqlite_err)?;
+    if !db.update_client(&c).map_err(rusqlite_err)? {
+        return Err((StatusCode::NOT_FOUND, "client not found".into()));
+    }
     Ok(Json(ApiMessage {
         message: "client updated".into(),
     }))
@@ -1224,7 +1369,9 @@ async fn remove_client(
     Extension(db): Extension<Db>,
     Path(id): Path<i64>,
 ) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
-    db.delete_client(id).map_err(rusqlite_err)?;
+    if !db.delete_client(id).map_err(rusqlite_err)? {
+        return Err((StatusCode::NOT_FOUND, "client not found".into()));
+    }
     Ok(Json(ApiMessage {
         message: "client deleted".into(),
     }))
@@ -1232,7 +1379,9 @@ async fn remove_client(
 
 // Applications (job-application pipeline)
 
-async fn list_applications(Extension(db): Extension<Db>) -> Result<Json<Vec<Application>>, (axum::http::StatusCode, String)> {
+async fn list_applications(
+    Extension(db): Extension<Db>,
+) -> Result<Json<Vec<Application>>, (axum::http::StatusCode, String)> {
     db.list_applications().map(Json).map_err(rusqlite_err)
 }
 
@@ -1243,7 +1392,9 @@ async fn application_history(
     if db.get_application(id).map_err(rusqlite_err)?.is_none() {
         return Err((StatusCode::NOT_FOUND, "application not found".into()));
     }
-    db.list_application_history(id).map(Json).map_err(rusqlite_err)
+    db.list_application_history(id)
+        .map(Json)
+        .map_err(rusqlite_err)
 }
 
 async fn get_application(
@@ -1253,7 +1404,10 @@ async fn get_application(
     db.get_application(id)
         .map_err(rusqlite_err)?
         .map(Json)
-        .ok_or((axum::http::StatusCode::NOT_FOUND, "application not found".into()))
+        .ok_or((
+            axum::http::StatusCode::NOT_FOUND,
+            "application not found".into(),
+        ))
 }
 
 async fn add_application(
@@ -1263,7 +1417,10 @@ async fn add_application(
     if db.get_lead(a.lead_id).map_err(rusqlite_err)?.is_none() {
         return Err((axum::http::StatusCode::BAD_REQUEST, "unknown lead".into()));
     }
-    if a.status.as_deref().is_some_and(|status| !valid_application_status(status)) {
+    if a.status
+        .as_deref()
+        .is_some_and(|status| !valid_application_status(status))
+    {
         return Err((StatusCode::BAD_REQUEST, "invalid application status".into()));
     }
     db.add_application(&a).map_err(rusqlite_err)?;
@@ -1275,25 +1432,80 @@ async fn add_application(
 fn valid_application_status(status: &str) -> bool {
     matches!(
         status,
-        "saved" | "applied" | "replied" | "interviewed" | "offered" | "hired" | "rejected" | "closed"
+        "saved"
+            | "applied"
+            | "replied"
+            | "interviewed"
+            | "offered"
+            | "hired"
+            | "rejected"
+            | "closed"
     )
 }
 
 async fn update_application(
     Extension(db): Extension<Db>,
     Path(id): Path<i64>,
-    Json(u): Json<ApplicationUpdate>,
+    Json(mut u): Json<ApplicationUpdate>,
 ) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
     if db.get_application(id).map_err(rusqlite_err)?.is_none() {
-        return Err((axum::http::StatusCode::NOT_FOUND, "application not found".into()));
+        return Err((
+            axum::http::StatusCode::NOT_FOUND,
+            "application not found".into(),
+        ));
     }
-    if u.status.as_deref().is_some_and(|status| !valid_application_status(status)) {
+    if u.status
+        .as_deref()
+        .is_some_and(|status| !valid_application_status(status))
+    {
         return Err((StatusCode::BAD_REQUEST, "invalid application status".into()));
+    }
+    for (field, value) in [
+        ("applied_at", &mut u.applied_at),
+        ("replied_at", &mut u.replied_at),
+        ("interviewed_at", &mut u.interviewed_at),
+        ("offered_at", &mut u.offered_at),
+        ("hired_at", &mut u.hired_at),
+        ("next_scheduled", &mut u.next_scheduled),
+        ("interview_date", &mut u.interview_date),
+    ] {
+        normalize_application_date(field, value)
+            .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
     }
     db.update_application(id, &u).map_err(rusqlite_err)?;
     Ok(Json(ApiMessage {
         message: "application updated".into(),
     }))
+}
+
+fn normalize_application_date(field: &str, value: &mut Option<String>) -> Result<(), String> {
+    let Some(raw) = value.as_deref() else {
+        return Ok(());
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(());
+    }
+    if let Ok(date) = chrono::DateTime::parse_from_rfc3339(raw) {
+        *value = Some(date.naive_utc().to_string());
+        return Ok(());
+    }
+    for format in [
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S%.f",
+    ] {
+        if let Ok(date) = chrono::NaiveDateTime::parse_from_str(raw, format) {
+            *value = Some(date.to_string());
+            return Ok(());
+        }
+    }
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        *value = Some(date.to_string());
+        return Ok(());
+    }
+    Err(format!("{field} must be a valid ISO date or date-time"))
 }
 
 async fn delete_application(
@@ -1332,23 +1544,19 @@ async fn upload_resume(
     Extension(db): Extension<Db>,
     mut multipart: Multipart,
 ) -> Result<Json<Resume>, (StatusCode, String)> {
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|error| {
-            (
-                error.status(),
-                format!("invalid upload: {}", error.body_text()),
-            )
-        })?
-    {
+    while let Some(field) = multipart.next_field().await.map_err(|error| {
+        (
+            error.status(),
+            format!("invalid upload: {}", error.body_text()),
+        )
+    })? {
         if field.name() != Some("resume") {
-            return Err((StatusCode::BAD_REQUEST, "only the resume field is accepted".into()));
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "only the resume field is accepted".into(),
+            ));
         }
-        let filename = field
-            .file_name()
-            .unwrap_or("resume")
-            .to_string();
+        let filename = field.file_name().unwrap_or("resume").to_string();
         let mime_type = field
             .content_type()
             .map(str::to_string)
@@ -1379,11 +1587,10 @@ async fn upload_resume(
         let id = db
             .insert_resume(&filename, &mime_type, &content, &text, &structured)
             .map_err(rusqlite_err)?;
-        return db
-            .get_resume(id)
-            .map_err(rusqlite_err)?
-            .map(Json)
-            .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "resume was not stored".into()));
+        return db.get_resume(id).map_err(rusqlite_err)?.map(Json).ok_or((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "resume was not stored".into(),
+        ));
     }
 
     Err((StatusCode::BAD_REQUEST, "resume field is required".into()))
@@ -1453,7 +1660,11 @@ async fn review_resume(
         }
         out
     };
-    let status = if req.confirmed { "confirmed" } else { "reviewed" };
+    let status = if req.confirmed {
+        "confirmed"
+    } else {
+        "reviewed"
+    };
     let payload = serde_json::json!({
         "skills": clean_list(req.skills),
         "education": clean_list(req.education),
@@ -1487,9 +1698,10 @@ async fn apply_resume_to_profile(
         .get_resume(id)
         .map_err(rusqlite_err)?
         .ok_or((StatusCode::NOT_FOUND, "resume not found".into()))?;
-    let extracted = resume
-        .extracted_json
-        .ok_or((StatusCode::BAD_REQUEST, "resume has no extracted data".into()))?;
+    let extracted = resume.extracted_json.ok_or((
+        StatusCode::BAD_REQUEST,
+        "resume has no extracted data".into(),
+    ))?;
     if resume.status != "confirmed"
         || extracted
             .get("review_required")
@@ -1510,7 +1722,10 @@ async fn apply_resume_to_profile(
         for s in skills.iter().filter_map(|v| v.as_str()) {
             let trimmed = s.trim();
             if !trimmed.is_empty()
-                && !profile.skills.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed))
+                && !profile
+                    .skills
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(trimmed))
             {
                 profile.skills.push(trimmed.to_string());
             }
@@ -1540,12 +1755,26 @@ async fn apply_resume_to_profile(
             profile.education = Some(ed);
         }
     }
-    if overwrite || profile.experience.as_deref().unwrap_or("").trim().is_empty() {
+    if overwrite
+        || profile
+            .experience
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+    {
         if let Some(exp) = join_lines("experience") {
             profile.experience = Some(exp);
         }
     }
-    if overwrite || profile.certifications.as_deref().unwrap_or("").trim().is_empty() {
+    if overwrite
+        || profile
+            .certifications
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+    {
         if let Some(cert) = join_lines("certifications") {
             profile.certifications = Some(cert);
         }
@@ -1573,9 +1802,7 @@ async fn linkedin_auth_url(
     Extension(db): Extension<Db>,
     Query(q): Query<LinkedinUrlQuery>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let client_id = db
-        .get_setting("linkedin.client_id")
-        .unwrap_or_default();
+    let client_id = db.get_setting("linkedin.client_id").unwrap_or_default();
     if client_id.is_empty() {
         return Err((
             axum::http::StatusCode::BAD_REQUEST,
@@ -1608,7 +1835,10 @@ async fn linkedin_callback(
     let client_id = db.get_setting("linkedin.client_id").unwrap_or_default();
     let client_secret = db.get_setting("linkedin.client_secret").unwrap_or_default();
     if client_id.is_empty() || client_secret.is_empty() {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "linkedin app not configured".into()));
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            "linkedin app not configured".into(),
+        ));
     }
     let redirect_uri = body
         .redirect_uri
@@ -1633,7 +1863,10 @@ async fn linkedin_callback(
 }
 
 async fn linkedin_status(Extension(db): Extension<Db>) -> Json<serde_json::Value> {
-    let has_token = db.get_setting("linkedin.access_token").map(|t| !t.is_empty()).unwrap_or(false);
+    let has_token = db
+        .get_setting("linkedin.access_token")
+        .map(|t| !t.is_empty())
+        .unwrap_or(false);
     let name = db.get_setting("linkedin.member_name").unwrap_or_default();
     let configured = db
         .get_setting("linkedin.client_id")
@@ -1646,7 +1879,6 @@ async fn linkedin_status(Extension(db): Extension<Db>) -> Json<serde_json::Value
         "client_id": db.get_setting("linkedin.client_id").unwrap_or_default(),
     }))
 }
-
 
 async fn get_keywords(Extension(db): Extension<Db>) -> Json<KeywordSetting> {
     Json(KeywordSetting {
@@ -1695,7 +1927,10 @@ async fn put_sources(
         .map(|source| source.trim().to_ascii_lowercase())
         .filter(|source| !source.is_empty())
         .collect();
-    if cleaned.iter().any(|source| !scraper::is_automated_source_allowed(source)) {
+    if cleaned
+        .iter()
+        .any(|source| !scraper::is_automated_source_allowed(source))
+    {
         return Err((
             StatusCode::BAD_REQUEST,
             "automatic discovery supports only Indeed RSS, Remotive, We Work Remotely RSS, and RemoteOK; import other listings manually".into(),
@@ -1729,16 +1964,19 @@ async fn put_linkedin_settings(
     Json(s): Json<LinkedinSettings>,
 ) -> Result<Json<ApiMessage>, (axum::http::StatusCode, String)> {
     if let Some(id) = &s.client_id {
-        db.set_setting("linkedin.client_id", id).map_err(rusqlite_err)?;
+        db.set_setting("linkedin.client_id", id)
+            .map_err(rusqlite_err)?;
     }
     if let Some(secret) = &s.client_secret {
         if !secret.trim().is_empty() {
-            db.set_setting("linkedin.client_secret", secret).map_err(rusqlite_err)?;
+            db.set_setting("linkedin.client_secret", secret)
+                .map_err(rusqlite_err)?;
         }
     }
     if let Some(uri) = &s.redirect_uri {
         if !uri.trim().is_empty() {
-            db.set_setting("linkedin.redirect_uri", uri).map_err(rusqlite_err)?;
+            db.set_setting("linkedin.redirect_uri", uri)
+                .map_err(rusqlite_err)?;
         }
     }
     Ok(Json(ApiMessage {
@@ -1749,7 +1987,8 @@ async fn put_linkedin_settings(
 async fn scrape(
     Extension(db): Extension<Db>,
     Json(req): Json<ScrapeRequest>,
-) -> Result<Json<ScrapeResponse>, (axum::http::StatusCode, String)> {    let max_per_run: usize = db
+) -> Result<Json<ScrapeResponse>, (axum::http::StatusCode, String)> {
+    let max_per_run: usize = db
         .get_setting("max_leads_per_run")
         .and_then(|s| s.parse().ok())
         .unwrap_or(100);
@@ -1768,7 +2007,10 @@ async fn scrape(
         _ => db.get_keywords(),
     };
     if keywords.is_empty() {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "no keywords configured".into()));
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            "no keywords configured".into(),
+        ));
     }
     let result = scraper::run_scrape(db, &sources, &keywords, max_per_run).await;
     Ok(Json(result))
@@ -1844,12 +2086,21 @@ async fn put_auto_update_settings(
     }
     if let Some(mins) = s.interval_mins {
         if mins < 10 {
-            return Err((axum::http::StatusCode::BAD_REQUEST, "interval must be at least 10 minutes".into()));
+            return Err((
+                axum::http::StatusCode::BAD_REQUEST,
+                "interval must be at least 10 minutes".into(),
+            ));
         }
         db.set_setting("auto_pull_interval_mins", &mins.to_string())
             .map_err(rusqlite_err)?;
     }
     if let Some(threshold) = s.threshold {
+        if !(0..=100).contains(&threshold) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "threshold must be between 0 and 100".into(),
+            ));
+        }
         db.set_setting("auto_queue_threshold", &threshold.to_string())
             .map_err(rusqlite_err)?;
     }
@@ -1891,7 +2142,8 @@ mod tests {
     }
 
     fn create_http_test_account(db: &Db, username: &str, role: &str) -> String {
-        db.register_user_with_role(username, "$test-hash", role).unwrap();
+        db.register_user_with_role(username, "$test-hash", role)
+            .unwrap();
         db.create_user_data(username).unwrap();
         auth::create_session(db, username).unwrap()
     }
@@ -1899,7 +2151,10 @@ mod tests {
     fn docx_with_text(text: &str) -> Vec<u8> {
         let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         archive
-            .start_file("word/document.xml", zip::write::SimpleFileOptions::default())
+            .start_file(
+                "word/document.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
             .unwrap();
         write!(
             archive,
@@ -2031,7 +2286,9 @@ mod tests {
                 url: " HTTPS://Example.com/jobs/1#details ".into(),
             })
         };
-        assert!(import_lead_url(Extension(db.clone()), request()).await.is_ok());
+        assert!(import_lead_url(Extension(db.clone()), request())
+            .await
+            .is_ok());
         let duplicate = import_lead_url(Extension(db), request()).await.unwrap_err();
         assert_eq!(duplicate.0, StatusCode::CONFLICT);
     }
@@ -2083,13 +2340,9 @@ mod tests {
             client_name: None,
             posted_date: None,
         };
-        let duplicate = update_lead(
-            Extension(db.clone()),
-            Path(lead_id),
-            Json(update.clone()),
-        )
-        .await
-        .unwrap_err();
+        let duplicate = update_lead(Extension(db.clone()), Path(lead_id), Json(update.clone()))
+            .await
+            .unwrap_err();
         assert_eq!(duplicate.0, StatusCode::CONFLICT);
 
         let invalid = UpdateLead {
@@ -2148,7 +2401,7 @@ mod tests {
                 employment_type: Some("Full Time".into()),
                 location_scope: Some("REMOTE".into()),
                 expiry_date: None,
-                verification_status: Some("active".into()),
+                verification_status: Some("source_verified".into()),
                 original_source_url: None,
             }),
         )
@@ -2157,17 +2410,22 @@ mod tests {
         let metadata = db.get_opportunity_metadata_record(lead_id).unwrap();
         assert_eq!(metadata.employment_type.as_deref(), Some("full_time"));
         assert_eq!(metadata.location_scope.as_deref(), Some("remote"));
+        assert_eq!(metadata.verification_status, "source_verified");
 
         let _ = update_opportunity_freshness(
             Extension(db.clone()),
             Path(lead_id),
             Json(FreshnessCheckRequest {
-                verification_status: "expired".into(),
+                availability_status: "expired".into(),
             }),
         )
         .await
         .unwrap();
         assert!(db.list_queued_leads().unwrap().is_empty());
+        let metadata = db.get_opportunity_metadata_record(lead_id).unwrap();
+        assert_eq!(metadata.verification_status, "source_verified");
+        assert_eq!(metadata.review_status, "active");
+        assert_eq!(metadata.availability_override.as_deref(), Some("expired"));
 
         let invalid = update_opportunity_metadata(
             Extension(db),
@@ -2247,6 +2505,191 @@ mod tests {
             .unwrap();
         assert_eq!(history.0.len(), 1);
         assert_eq!(history.0[0].event_type, "created");
+    }
+
+    #[tokio::test]
+    async fn follow_up_dates_are_validated_and_normalized() {
+        let db = Db::new(":memory:").unwrap();
+        let lead = NewLead {
+            source: "manual".into(),
+            title: "React developer".into(),
+            description: "Build React applications".into(),
+            url: "https://example.com/follow-up-date".into(),
+            budget: None,
+            budget_min: None,
+            budget_max: None,
+            currency: None,
+            location: None,
+            technologies: None,
+            client_name: None,
+            posted_date: None,
+        };
+        db.insert_lead(&lead).unwrap();
+        let lead_id = db.lead_id_by_url(&lead.url).unwrap().unwrap();
+        let app_id = db
+            .add_application(&NewApplication {
+                lead_id,
+                client_id: None,
+                company: None,
+                contact: None,
+                notes: None,
+                status: Some("applied".into()),
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            })
+            .unwrap();
+        let invalid = update_application(
+            Extension(db.clone()),
+            Path(app_id),
+            Json(ApplicationUpdate {
+                status: None,
+                applied_at: None,
+                replied_at: None,
+                interviewed_at: None,
+                offered_at: None,
+                hired_at: None,
+                company: None,
+                contact: None,
+                next_scheduled: Some("next Friday".into()),
+                notes: None,
+                follow_up: false,
+                interview_date: None,
+                outcome: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+
+        let _ = update_application(
+            Extension(db.clone()),
+            Path(app_id),
+            Json(ApplicationUpdate {
+                status: None,
+                applied_at: None,
+                replied_at: None,
+                interviewed_at: None,
+                offered_at: None,
+                hired_at: None,
+                company: None,
+                contact: None,
+                next_scheduled: Some("2026-07-14T09:30".into()),
+                notes: None,
+                follow_up: false,
+                interview_date: None,
+                outcome: None,
+                resume_id: None,
+                draft_cover_letter: None,
+                draft_proposal: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            db.get_application(app_id)
+                .unwrap()
+                .unwrap()
+                .next_scheduled
+                .as_deref(),
+            Some("2026-07-14 09:30:00")
+        );
+    }
+
+    #[tokio::test]
+    async fn converting_a_lead_to_a_client_marks_it_won_idempotently() {
+        let db = Db::new(":memory:").unwrap();
+        let lead = NewLead {
+            source: "manual".into(),
+            title: "React developer".into(),
+            description: "Build React applications".into(),
+            url: "https://example.com/client-conversion".into(),
+            budget: None,
+            budget_min: None,
+            budget_max: None,
+            currency: None,
+            location: None,
+            technologies: Some("React".into()),
+            client_name: Some("Acme".into()),
+            posted_date: None,
+        };
+        db.insert_lead(&lead).unwrap();
+        let lead_id = db.lead_id_by_url(&lead.url).unwrap().unwrap();
+
+        let _ = to_client(Extension(db.clone()), Path(lead_id))
+            .await
+            .unwrap();
+        let _ = to_client(Extension(db.clone()), Path(lead_id))
+            .await
+            .unwrap();
+
+        assert_eq!(db.get_lead(lead_id).unwrap().unwrap().status, "won");
+        let clients = db.list_clients(None).unwrap();
+        assert_eq!(clients.len(), 1);
+        assert_eq!(clients[0].lead_id, Some(lead_id));
+    }
+
+    #[tokio::test]
+    async fn client_crud_reports_missing_records_and_preserves_updates() {
+        let db = Db::new(":memory:").unwrap();
+        let _ = add_client(
+            Extension(db.clone()),
+            Json(NewClient {
+                lead_id: None,
+                name: "Acme".into(),
+                email: None,
+                company: Some("Acme Ltd".into()),
+                country: None,
+                website: None,
+                whatsapp: None,
+                source: Some("manual".into()),
+                linkedin: None,
+                past_work: None,
+                preferences: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let client = db.list_clients(None).unwrap().remove(0);
+        assert_eq!(
+            get_client(Extension(db.clone()), Path(client.id))
+                .await
+                .unwrap()
+                .0
+                .name,
+            "Acme"
+        );
+
+        let mut updated = client;
+        updated.name = "Acme Updated".into();
+        let _ = update_client(
+            Extension(db.clone()),
+            Path(updated.id),
+            Json(updated.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            db.get_client(updated.id).unwrap().unwrap().name,
+            "Acme Updated"
+        );
+
+        let _ = remove_client(Extension(db.clone()), Path(updated.id))
+            .await
+            .unwrap();
+        assert!(get_client(Extension(db.clone()), Path(updated.id))
+            .await
+            .is_err());
+        assert_eq!(
+            remove_client(Extension(db), Path(updated.id))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]
@@ -2428,7 +2871,9 @@ mod tests {
             ))
             .await
             .unwrap();
-        let alice_bytes = to_bytes(alice_leads.into_body(), 1024 * 1024).await.unwrap();
+        let alice_bytes = to_bytes(alice_leads.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
         let alice_leads: Vec<Lead> = serde_json::from_slice(&alice_bytes).unwrap();
         assert_eq!(alice_leads.len(), 1);
         assert_eq!(alice_leads[0].title, "Private Alice opportunity");
@@ -2513,10 +2958,9 @@ mod tests {
             ))
             .await
             .unwrap();
-        let alice_applications =
-            to_bytes(alice_applications.into_body(), 1024 * 1024)
-                .await
-                .unwrap();
+        let alice_applications = to_bytes(alice_applications.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
         let alice_applications: Vec<Application> =
             serde_json::from_slice(&alice_applications).unwrap();
         assert_eq!(alice_applications.len(), 1);
@@ -2559,12 +3003,10 @@ mod tests {
             ))
             .await
             .unwrap();
-        let bob_applications =
-            to_bytes(bob_applications.into_body(), 1024 * 1024)
-                .await
-                .unwrap();
-        let bob_applications: Vec<Application> =
-            serde_json::from_slice(&bob_applications).unwrap();
+        let bob_applications = to_bytes(bob_applications.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let bob_applications: Vec<Application> = serde_json::from_slice(&bob_applications).unwrap();
         assert!(bob_applications.is_empty());
         let other_user_history = app
             .oneshot(http_request(
@@ -2946,7 +3388,13 @@ mod tests {
             "review_required": true
         });
         let id = db
-            .insert_resume("candidate.pdf", "application/pdf", b"%PDF-1.4", "Rust", &extracted)
+            .insert_resume(
+                "candidate.pdf",
+                "application/pdf",
+                b"%PDF-1.4",
+                "Rust",
+                &extracted,
+            )
             .unwrap();
 
         for status in ["extracted", "reviewed", "rejected"] {
@@ -2963,7 +3411,8 @@ mod tests {
             "skills": ["Rust"],
             "review_required": false
         });
-        db.update_resume_review(id, "confirmed", &confirmed).unwrap();
+        db.update_resume_review(id, "confirmed", &confirmed)
+            .unwrap();
         let applied = apply_resume_to_profile(Extension(db.clone()), Path(id), None)
             .await
             .unwrap();
@@ -3039,8 +3488,14 @@ mod tests {
         .unwrap();
         assert_eq!(applied.0.skills, vec!["Rust", "Python", "React"]);
         // Existing confirmed education is preserved when overwrite=false
-        assert_eq!(applied.0.education.as_deref(), Some("BCA, Tribhuvan University"));
-        assert_eq!(applied.0.experience.as_deref(), Some("Backend Intern at Tech Nepal"));
+        assert_eq!(
+            applied.0.education.as_deref(),
+            Some("BCA, Tribhuvan University")
+        );
+        assert_eq!(
+            applied.0.experience.as_deref(),
+            Some("Backend Intern at Tech Nepal")
+        );
         assert_eq!(applied.0.preferred_categories, vec!["Backend"]);
         assert!(applied.0.entry_level_ok);
     }

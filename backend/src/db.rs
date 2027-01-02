@@ -596,14 +596,66 @@ impl Db {
             return Ok(());
         }
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let table_sql: Option<String> = tx
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'auth_failures'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        match table_sql {
+            None => tx.execute_batch(
+                "CREATE TABLE auth_failures (
+                     scope TEXT NOT NULL CHECK(scope IN ('login', 'recovery', 'register')),
+                     subject_hash TEXT NOT NULL,
+                     attempted_at INTEGER NOT NULL
+                 );",
+            )?,
+            Some(sql) => {
+                let normalized_sql: String = sql
+                    .chars()
+                    .filter(|character| !character.is_whitespace())
+                    .flat_map(char::to_lowercase)
+                    .collect();
+                if !normalized_sql.contains("'register'") {
+                    if !normalized_sql.contains("check(scopein('login','recovery'))") {
+                        return Err(rusqlite::Error::InvalidQuery);
+                    }
+
+                    let columns = {
+                        let mut statement = tx.prepare("PRAGMA table_info(auth_failures)")?;
+                        let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
+                        rows.collect::<Result<Vec<_>, _>>()?
+                    };
+                    let expected_columns: Vec<String> = ["scope", "subject_hash", "attempted_at"]
+                        .iter()
+                        .map(|column| (*column).to_owned())
+                        .collect();
+                    if columns != expected_columns {
+                        return Err(rusqlite::Error::InvalidQuery);
+                    }
+
+                    // Existing databases keep their original CHECK constraint with
+                    // CREATE TABLE IF NOT EXISTS, so rebuild this known legacy schema.
+                    tx.execute_batch(
+                        "CREATE TABLE auth_failures_migration (
+                             scope TEXT NOT NULL CHECK(scope IN ('login', 'recovery', 'register')),
+                             subject_hash TEXT NOT NULL,
+                             attempted_at INTEGER NOT NULL
+                         );
+                         INSERT INTO auth_failures_migration (scope, subject_hash, attempted_at)
+                         SELECT scope, subject_hash, attempted_at FROM auth_failures;
+                         DROP TABLE auth_failures;
+                         ALTER TABLE auth_failures_migration RENAME TO auth_failures;",
+                    )?;
+                }
+            }
+        }
+
         tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS auth_failures (
-                 scope TEXT NOT NULL CHECK(scope IN ('login', 'recovery', 'register')),
-                 subject_hash TEXT NOT NULL,
-                 attempted_at INTEGER NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_auth_failures_subject_time
+            "CREATE INDEX IF NOT EXISTS idx_auth_failures_subject_time
                  ON auth_failures(scope, subject_hash, attempted_at);
              CREATE INDEX IF NOT EXISTS idx_auth_failures_time
                  ON auth_failures(attempted_at);",

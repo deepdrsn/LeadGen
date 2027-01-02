@@ -3159,7 +3159,29 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         crate::db::set_user_data_dir(dir.to_str().unwrap());
-        let db = Db::new(dir.join("central.db").to_str().unwrap()).unwrap();
+        let central_path = dir.join("central.db");
+        let legacy_login_hash = auth::LoginThrottle::subject_hash("login", "legacy-subject");
+        {
+            let conn = rusqlite::Connection::open(&central_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE auth_failures (
+                     scope TEXT NOT NULL CHECK(scope IN ('login', 'recovery')),
+                     subject_hash TEXT NOT NULL,
+                     attempted_at INTEGER NOT NULL
+                 );
+                 CREATE INDEX idx_auth_failures_subject_time
+                     ON auth_failures(scope, subject_hash, attempted_at);
+                 CREATE INDEX idx_auth_failures_time ON auth_failures(attempted_at);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO auth_failures (scope, subject_hash, attempted_at)
+                 VALUES ('login', ?1, ?2)",
+                rusqlite::params![legacy_login_hash, chrono::Utc::now().timestamp()],
+            )
+            .unwrap();
+        }
+        let db = Db::new(central_path.to_str().unwrap()).unwrap();
 
         let first = register(
             State(db.clone()),
@@ -3171,6 +3193,24 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(first.0["role"], "admin");
+        assert_eq!(
+            db.count_auth_failures(
+                "login",
+                &legacy_login_hash,
+                chrono::Utc::now().timestamp() - 900,
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.count_auth_failures(
+                "register",
+                &auth::LoginThrottle::subject_hash("register", "admin1"),
+                chrono::Utc::now().timestamp() - 900,
+            )
+            .unwrap(),
+            1
+        );
 
         let second = register(
             State(db.clone()),
